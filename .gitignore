@@ -20,3 +20,9 @@ prisma/migrations/*.sql.bak
 .DS_Store
 Thumbs.db
 web/screenshots/
+
+# graphify
+graphify-out/
+
+# superpowers workflow artifacts
+.superpowers/
