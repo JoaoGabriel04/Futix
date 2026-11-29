@@ -111,6 +111,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
   ).length;
   const allAbsent = confirmedPlayers.length > 0 && presentPlayers.length === 0;
   const lineVacancies = lineConfirmed.filter((m) => absentIds.has(m.id)).length;
+  const goalkeeperVacancies = goalkeeperConfirmed.filter((m) => absentIds.has(m.id)).length;
   const roleGroups = [
     {
       key: "LINE",
@@ -179,13 +180,17 @@ export function GestaoClient({ id }: GestaoClientProps) {
   async function handleAction(
     memberId: string,
     action: "approve" | "reject" | "promote",
+    body?: Record<string, unknown>,
   ) {
     setLoadingMemberId(memberId);
     try {
       await apiFetch(`/rooms/${id}/members/${memberId}/${action}`, {
         method: "POST",
+        body: body ? JSON.stringify(body) : undefined,
       });
       await mutate();
+    } catch (e) {
+      toast.error((e as Error).message);
     } finally {
       setLoadingMemberId(null);
     }
@@ -1552,15 +1557,19 @@ export function GestaoClient({ id }: GestaoClientProps) {
               <span className="text-caption-strong text-text-muted">
                 Em espera · {waitlist.length}
               </span>
-              {lineVacancies > 0 && (
-                <span className="text-caption-regular text-accent-default">
-                  Vaga livre: {lineVacancies} de Linha
-                </span>
-              )}
+              <span className="text-caption-regular text-accent-default">
+                {lineVacancies > 0 && `Vaga livre: ${lineVacancies} de Linha`}
+                {lineVacancies > 0 && goalkeeperVacancies > 0 && " · "}
+                {goalkeeperVacancies > 0 && `Vaga livre: ${goalkeeperVacancies} de Goleiro`}
+              </span>
             </div>
             {waitlist.map((m) => {
               const vagaDisponivel =
-                m.playRole === "LINE" ? lineVacancies > 0 : false;
+                m.playRole === "LINE" ? lineVacancies > 0 : goalkeeperVacancies > 0;
+              const firstAbsentSameRole =
+                m.playRole === "LINE"
+                  ? lineConfirmed.find((c) => absentIds.has(c.id))
+                  : goalkeeperConfirmed.find((c) => absentIds.has(c.id));
               return (
                 <div
                   key={m.id}
@@ -1583,7 +1592,15 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     <Button
                       variant="Secondary"
                       size="Small"
-                      onClick={() => handleAction(m.id, "promote")}
+                      onClick={() =>
+                        handleAction(
+                          m.id,
+                          "promote",
+                          firstAbsentSameRole
+                            ? { presenceAbsentId: firstAbsentSameRole.id }
+                            : undefined,
+                        )
+                      }
                       disabled={loadingMemberId === m.id}
                     >
                       Chamar

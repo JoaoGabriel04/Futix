@@ -130,8 +130,14 @@ export async function handlePromote(
     return;
   }
 
+  const body = req.body as { presenceAbsentId?: unknown };
+  const presenceAbsentId =
+    typeof body?.presenceAbsentId === "string" && body.presenceAbsentId
+      ? body.presenceAbsentId
+      : undefined;
+
   try {
-    const member = await promoteMember(req.userId, roomId, memberId);
+    const member = await promoteMember(req.userId, roomId, memberId, presenceAbsentId);
     res.status(200).json(member);
   } catch (err) {
     next(err);

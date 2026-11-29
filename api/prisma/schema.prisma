@@ -115,6 +115,7 @@ model Room {
   invites          Invite[]
   draws            Draw[]
   matches          Match[]
+  auditLogs        MemberAuditLog[]
   createdAt        DateTime     @default(now())
   matchMinutes     Int          @default(10)
   winnerRule       WinnerRule   @default(MAX_2_WINS)
@@ -237,6 +238,18 @@ model Rotation {
   courtAfter Json
   queueAfter Json
   match      Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+}
+
+model MemberAuditLog {
+  id        String   @id @default(cuid())
+  roomId    String
+  memberId  String
+  actorId   String
+  action    String
+  createdAt DateTime @default(now())
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, memberId])
 }
 
 model AuthIdentity {

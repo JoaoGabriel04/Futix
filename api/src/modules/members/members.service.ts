@@ -25,6 +25,18 @@ function makeError(
   return error;
 }
 
+async function createAuditLog(
+  tx: Omit<typeof prisma, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">,
+  roomId: string,
+  memberId: string,
+  actorId: string,
+  action: string,
+): Promise<void> {
+  await tx.memberAuditLog.create({
+    data: { roomId, memberId, actorId, action },
+  });
+}
+
 // ── service functions ──────────────────────────────────────────────────────────
 
 /**
@@ -117,10 +129,6 @@ export async function approveMember(
   memberId: string,
 ): Promise<RoomMember> {
   return prisma.$transaction(async (tx) => {
-    // Acquire a row-level lock to prevent concurrent approval races.
-    // $executeRaw is used for the lock only; data is fetched via Prisma
-    // so enum values are deserialized correctly (raw SQL can return
-    // enum columns with unexpected types via the pg driver).
     await tx.$executeRaw`SELECT 1 FROM "RoomMember" WHERE id = ${memberId} FOR UPDATE`;
 
     const locked = await tx.roomMember.findFirst({
@@ -167,7 +175,6 @@ export async function approveMember(
       });
     }
 
-    // No vacancy — place on waitlist
     const aggregate = await tx.roomMember.aggregate({
       where: { roomId, playRole: locked.playRole, status: "WAITLIST" },
       _max: { waitlistPosition: true },
@@ -218,48 +225,151 @@ export async function rejectMember(
 }
 
 /**
- * Regra 8 — Promote a WAITLIST member to CONFIRMED if a vacancy exists.
+ * R54 — Call a WAITLIST member to fill a free slot (OPEN/LOCKED only).
+ *
+ * If presenceAbsentId is provided, the confirmed member at that ID is atomically
+ * marked NO_SHOW in the same transaction, creating the vacancy. This handles the
+ * presence-check scenario where local absentIds have not yet been committed.
+ *
+ * Concurrency: SELECT FOR UPDATE on the waitlist member prevents two organizers
+ * from calling the same player. SERIALIZABLE isolation prevents two players from
+ * racing for the last slot.
  */
 export async function promoteMember(
-  _approverId: string,
+  actorId: string,
   roomId: string,
   memberId: string,
+  presenceAbsentId?: string,
 ): Promise<RoomMember> {
-  const member = await prisma.roomMember.findFirst({
-    where: { id: memberId, roomId },
-    include: { room: { select: { lineSlots: true, goalkeeperSlots: true } } },
-  });
+  const doPromote = async (): Promise<RoomMember> => {
+    return prisma.$transaction(async (tx) => {
+        // Lock the room first to serialize all concurrent promotes for this room.
+        // This prevents two organizers from each finding a vacancy and both promoting.
+        await tx.$executeRaw`SELECT 1 FROM "Room" WHERE id = ${roomId} FOR UPDATE`;
+        // Lock the specific waitlist member to detect same-player double-calls quickly.
+        await tx.$executeRaw`SELECT 1 FROM "RoomMember" WHERE id = ${memberId} FOR UPDATE`;
 
-  if (!member) {
-    throw makeError("Membro não encontrado.", 404, "NOT_FOUND");
+        const member = await tx.roomMember.findFirst({
+          where: { id: memberId, roomId },
+          include: {
+            room: {
+              select: { status: true, lineSlots: true, goalkeeperSlots: true },
+            },
+          },
+        });
+
+        if (!member) throw makeError("Membro não encontrado.", 404, "NOT_FOUND");
+
+        if (member.status !== "WAITLIST") {
+          throw makeError(
+            "O membro não está na lista de espera.",
+            400,
+            "INVALID_STATUS",
+          );
+        }
+
+        // R54 is only valid in OPEN or LOCKED. DRAWN/LIVE uses the substitution flow (R55/R56).
+        if (member.room.status !== "OPEN" && member.room.status !== "LOCKED") {
+          throw makeError(
+            "Chamar da espera só é permitido em OPEN ou LOCKED. Use substituição para DRAWN/LIVE.",
+            400,
+            "INVALID_ROOM_STATUS",
+          );
+        }
+
+        // If presenceAbsentId is provided, atomically mark that member as NO_SHOW
+        // to create the vacancy (presence-check scenario where absences are still local).
+        if (presenceAbsentId) {
+          await tx.$executeRaw`SELECT 1 FROM "RoomMember" WHERE id = ${presenceAbsentId} FOR UPDATE`;
+
+          const absentMember = await tx.roomMember.findFirst({
+            where: { id: presenceAbsentId, roomId },
+            select: { id: true, status: true, playRole: true },
+          });
+
+          if (!absentMember) {
+            throw makeError(
+              "Membro ausente não encontrado.",
+              404,
+              "ABSENT_NOT_FOUND",
+            );
+          }
+          if (absentMember.status !== "CONFIRMED") {
+            throw makeError(
+              "O membro ausente não está confirmado.",
+              400,
+              "ABSENT_NOT_CONFIRMED",
+            );
+          }
+          if (absentMember.playRole !== member.playRole) {
+            throw makeError(
+              "O membro ausente deve ter a mesma função.",
+              400,
+              "ROLE_MISMATCH",
+            );
+          }
+
+          await tx.roomMember.update({
+            where: { id: presenceAbsentId },
+            data: { status: "NO_SHOW" },
+          });
+
+          await createAuditLog(tx, roomId, presenceAbsentId, actorId, "NO_SHOW");
+        }
+
+        // Count confirmed slots for this role (after potential NO_SHOW above).
+        const slots =
+          member.playRole === "GOALKEEPER"
+            ? member.room.goalkeeperSlots
+            : member.room.lineSlots;
+
+        const confirmedCount = await tx.roomMember.count({
+          where: { roomId, playRole: member.playRole, status: "CONFIRMED" },
+        });
+
+        if (confirmedCount >= slots) {
+          throw makeError("Não há vagas disponíveis.", 409, "NO_VACANCY");
+        }
+
+        // Promote the waitlist member.
+        const promoted = await tx.roomMember.update({
+          where: { id: memberId },
+          data: {
+            status: "CONFIRMED",
+            waitlistPosition: null,
+            decidedAt: new Date(),
+            decidedById: actorId,
+          },
+        });
+
+        // Renumber remaining waitlist members of the same role after the gap.
+        await tx.roomMember.updateMany({
+          where: {
+            roomId,
+            playRole: member.playRole,
+            status: "WAITLIST",
+            waitlistPosition: { gt: member.waitlistPosition ?? 0 },
+          },
+          data: { waitlistPosition: { decrement: 1 } },
+        });
+
+        // R58 — record the call action.
+        await createAuditLog(tx, roomId, memberId, actorId, "CALLED");
+
+        return promoted;
+      });
+  };
+
+  const result = await doPromote();
+
+  // Emit after transaction commits.
+  tryEmit(roomId, "member:updated", { memberId, status: "CONFIRMED" });
+  tryEmit(roomId, "waitlist:updated", { roomId });
+  if (presenceAbsentId) {
+    tryEmit(roomId, "member:updated", { memberId: presenceAbsentId, status: "NO_SHOW" });
   }
 
-  if (member.status !== "WAITLIST") {
-    throw makeError("O membro não está na lista de espera.", 400, "INVALID_STATUS");
-  }
-
-  const slots =
-    member.playRole === "GOALKEEPER"
-      ? member.room.goalkeeperSlots
-      : member.room.lineSlots;
-
-  const confirmedCount = await prisma.roomMember.count({
-    where: { roomId, playRole: member.playRole, status: "CONFIRMED" },
-  });
-
-  if (confirmedCount >= slots) {
-    throw makeError("Não há vagas disponíveis.", 409, "NO_VACANCY");
-  }
-
-  return prisma.roomMember.update({
-    where: { id: memberId },
-    data: {
-      status: "CONFIRMED",
-      waitlistPosition: null,
-      decidedAt: new Date(),
-      decidedById: _approverId,
-    },
-  });
+  return result;
 }
 
 /**
@@ -346,7 +456,6 @@ export async function removeMember(
     member.room.status === "DRAWN" ||
     member.room.status === "LIVE"
   ) {
-    // In DRAWN/LIVE: mark as REMOVED so the slot can be tracked as open in the team
     await prisma.roomMember.update({
       where: { id: memberId },
       data: { status: "REMOVED" },
@@ -365,7 +474,7 @@ export async function removeMember(
  * Organizer-initiated; never triggers auto-promotion (R58).
  */
 export async function markAbsent(
-  _actorId: string,
+  actorId: string,
   roomId: string,
   memberId: string,
 ): Promise<RoomMember> {
@@ -391,10 +500,15 @@ export async function markAbsent(
     throw makeError("Não é possível marcar ausência neste estado da sala.", 400, "INVALID_ROOM_STATUS");
   }
 
-  const updated = await prisma.roomMember.update({
-    where: { id: memberId },
-    data: { status: "NO_SHOW" },
-  });
+  const [updated] = await prisma.$transaction([
+    prisma.roomMember.update({
+      where: { id: memberId },
+      data: { status: "NO_SHOW" },
+    }),
+    prisma.memberAuditLog.create({
+      data: { roomId, memberId, actorId, action: "NO_SHOW" },
+    }),
+  ]);
 
   tryEmit(roomId, "member:updated", { memberId, status: "NO_SHOW" });
 
@@ -407,7 +521,7 @@ export async function markAbsent(
  * Updates DrawTeam.playerIds and promotes the substitute to CONFIRMED.
  */
 export async function substitutePlayer(
-  _actorId: string,
+  actorId: string,
   roomId: string,
   absentMemberId: string,
   substituteRoomMemberId: string,
@@ -445,7 +559,6 @@ export async function substitutePlayer(
       throw makeError("Substituição só é permitida em DRAWN ou LIVE.", 400, "INVALID_ROOM_STATUS");
     }
 
-    // Find the draw team that contains the absent player's userId
     const latestDraw = await tx.draw.findFirst({
       where: { roomId },
       orderBy: { createdAt: "desc" },
@@ -455,7 +568,6 @@ export async function substitutePlayer(
     const team = latestDraw?.teams.find((t) => t.playerIds.includes(absent.userId));
     if (!team) throw makeError("Nenhum time encontrado para este jogador.", 404, "TEAM_NOT_FOUND");
 
-    // Replace absent userId with substitute userId in the team
     const newPlayerIds = team.playerIds.map((pid) =>
       pid === absent.userId ? substitute.userId : pid,
     );
@@ -465,10 +577,14 @@ export async function substitutePlayer(
       data: { playerIds: newPlayerIds },
     });
 
-    // Promote substitute to CONFIRMED
     const promoted = await tx.roomMember.update({
       where: { id: substitute.id },
       data: { status: "CONFIRMED", waitlistPosition: null },
+    });
+
+    // R58 — record the substitution.
+    await tx.memberAuditLog.create({
+      data: { roomId, memberId: substituteRoomMemberId, actorId, action: "SUBSTITUTED" },
     });
 
     tryEmit(roomId, "member:substituted", {

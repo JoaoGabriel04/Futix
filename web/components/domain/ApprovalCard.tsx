@@ -123,7 +123,7 @@ export function ApprovalCard({
               onClick={onPromote}
               disabled={isLoading}
             >
-              Promover
+              Chamar
             </Button>
           )}
         </div>
