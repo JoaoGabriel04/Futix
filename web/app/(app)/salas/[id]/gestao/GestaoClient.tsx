@@ -186,7 +186,8 @@ export function GestaoClient({ id }: GestaoClientProps) {
     try {
       await apiFetch(`/rooms/${id}/members/${memberId}/${action}`, {
         method: "POST",
-        body: body ? JSON.stringify(body) : undefined,
+        // exactOptionalPropertyTypes: leave `body` out instead of passing `undefined`
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
       await mutate();
     } catch (e) {
