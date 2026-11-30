@@ -129,7 +129,7 @@ export async function useInvite(
   token: string,
   userId: string,
   playRole: PlayRoleValue = "LINE",
-): Promise<{ roomId: string }> {
+): Promise<{ roomId: string; status: string }> {
   const tokenHash = hashToken(token);
 
   let joined: { id: string; playRole: string; status: string } | null = null;
@@ -237,5 +237,7 @@ export async function useInvite(
       .catch(() => {});
   }
 
-  return result;
+  // the status tells the screen where to go next: PENDING -> "waiting for approval", otherwise the room
+  const finalMember = joined as { status: string } | null;
+  return { ...result, status: finalMember ? finalMember.status : "PENDING" };
 }

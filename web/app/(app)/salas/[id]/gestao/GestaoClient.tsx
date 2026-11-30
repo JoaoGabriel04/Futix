@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Info, MoreVertical, Trash2, Users, UserX } from "lucide-react";
+import { useRoomEvents } from "../../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../../hooks/useDraw";
 import * as RadixSwitch from "@radix-ui/react-switch";
 import { toast } from "sonner";
@@ -51,6 +52,8 @@ export function GestaoClient({ id }: GestaoClientProps) {
   const { room, isLoading, mutate } = useRoom(id);
   const { weights, isLoading: weightsLoading, mutate: weightsMutate } = useWeights(id);
   const { draw, mutate: drawMutate } = useDraw(id);
+  // new requests and decisions appear without reloading
+  useRoomEvents(id, () => mutate());
   const [activeTab, setActiveTab] = useState<Tab>("requests");
   const [loadingMemberId, setLoadingMemberId] = useState<string | null>(null);
 

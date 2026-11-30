@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useRouter } from "next/navigation";
+import { consumeNextPath } from "../../../../lib/redirect";
 import { toast } from "sonner";
 import { ArrowLeft, Camera } from "lucide-react";
 import { Button } from "../../../../components/ui/Button";
@@ -113,7 +114,7 @@ export default function CadastroPage() {
         });
       }
       await mutate();
-      router.push("/inicio");
+      router.push(consumeNextPath() ?? "/inicio");
     } catch {
       toast.error("Erro ao salvar perfil. Tente novamente.");
     }

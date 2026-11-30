@@ -1,13 +1,24 @@
 import type { NextFunction, Request, Response } from "express";
 import { env } from "../env.js";
 
+/** Lower-case, no trailing slash: "https://App.vercel.app/" and "https://app.vercel.app" are the same origin. */
+function normalizeOrigin(value: string): string {
+  return value.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/** Every origin the web app may be served from: WEB_URL plus WEB_EXTRA_ORIGINS. */
+export function allowedWebOrigins(): string[] {
+  const extra = (env.WEB_EXTRA_ORIGINS ?? "").split(",");
+  return [env.WEB_URL, ...extra].map(normalizeOrigin).filter(Boolean);
+}
+
 export function requireSameOrigin(req: Request, _res: Response, next: NextFunction): void {
   const origin = req.headers["origin"];
   const referer = req.headers["referer"];
 
   const isDev = env.NODE_ENV !== "production";
 
-  const originMatch = origin === env.WEB_URL;
+  const originMatch = typeof origin === "string" && allowedWebOrigins().includes(normalizeOrigin(origin));
   const refererMatch = isDev && typeof referer === "string" && referer.startsWith(env.WEB_URL);
 
   if (originMatch || refererMatch) {
@@ -40,7 +51,7 @@ export function rejectForeignOrigin(req: Request, _res: Response, next: NextFunc
   }
 
   const origin = req.headers["origin"];
-  if (origin === undefined || origin === env.WEB_URL) {
+  if (origin === undefined || (typeof origin === "string" && allowedWebOrigins().includes(normalizeOrigin(origin)))) {
     next();
     return;
   }

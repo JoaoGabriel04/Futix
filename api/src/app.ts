@@ -5,7 +5,7 @@ import helmet from "helmet";
 import passport from "passport";
 import { env } from "./env.js";
 import { errorHandler, notFoundHandler } from "./middlewares/error.js";
-import { rejectForeignOrigin } from "./middlewares/sameOrigin.js";
+import { allowedWebOrigins, rejectForeignOrigin } from "./middlewares/sameOrigin.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { membersRouter } from "./modules/members/members.routes.js";
@@ -25,7 +25,7 @@ export function createApp(): Express {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.WEB_URL,
+      origin: allowedWebOrigins(),
       credentials: true,
     }),
   );

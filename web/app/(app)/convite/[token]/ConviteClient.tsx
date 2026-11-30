@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { useInvitePreview } from "../../../../hooks/useInvitePreview";
 import { apiFetch } from "../../../../lib/api";
 import { Button } from "../../../../components/ui/Button";
+import { RoleCard } from "../../../../components/domain/RoleCard";
+import { Hand, Users } from "lucide-react";
 
 interface ConviteClientProps {
   token: string;
@@ -15,12 +17,24 @@ export function ConviteClient({ token }: ConviteClientProps) {
   const router = useRouter();
   const { preview, isLoading, error } = useInvitePreview(token);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
+  const [playRole, setPlayRole] = useState<"LINE" | "GOALKEEPER" | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
 
   async function handleUseInvite() {
+    // the invite used to put everybody in as a field player, goalkeepers included
+    if (!playRole) {
+      setRoleError("Selecione sua função antes de continuar.");
+      return;
+    }
+    setRoleError(null);
     setLoadingAction("use");
     try {
-      const result = await apiFetch<{ roomId: string }>(`/invites/${token}/use`, { method: "POST" });
-      router.push(`/salas/${result.roomId}`);
+      const result = await apiFetch<{ roomId: string; status: string }>(`/invites/${token}/use`, {
+        method: "POST",
+        body: JSON.stringify({ playRole }),
+      });
+      // waiting for the organizer -> the "pedido enviado" screen; already in (room without approval) or on the waitlist -> the room
+      router.push(result.status === "PENDING" ? `/salas/${result.roomId}/pedido` : `/salas/${result.roomId}`);
     } catch (e: unknown) {
       const err = e as { status?: number; message?: string };
       if (err.status === 409 && preview) {
@@ -96,14 +110,40 @@ export function ConviteClient({ token }: ConviteClientProps) {
         </div>
       </div>
 
-      {/* Entrar button */}
+      {/* Role choice */}
+      <div className="flex flex-col gap-[var(--space-md)]">
+        <h2 className="text-heading-h3 text-text-primary">Como você vai jogar?</h2>
+        <RoleCard
+          icon={Users}
+          label="Jogador de linha"
+          description="Entra no sorteio dos times."
+          selected={playRole === "LINE"}
+          onClick={() => {
+            setPlayRole("LINE");
+            setRoleError(null);
+          }}
+        />
+        <RoleCard
+          icon={Hand}
+          label="Goleiro"
+          description="Fica fora do sorteio e é definido em quadra."
+          selected={playRole === "GOALKEEPER"}
+          onClick={() => {
+            setPlayRole("GOALKEEPER");
+            setRoleError(null);
+          }}
+        />
+        {roleError && <p className="text-caption-regular text-status-danger">{roleError}</p>}
+      </div>
+
+      {/* Send the request */}
       <Button
         variant="Primary"
         size="Large"
         onClick={handleUseInvite}
         disabled={loadingAction === "use"}
       >
-        {loadingAction === "use" ? "Entrando..." : "Entrar na sala"}
+        {loadingAction === "use" ? "Enviando..." : "Enviar pedido"}
       </Button>
     </div>
   );

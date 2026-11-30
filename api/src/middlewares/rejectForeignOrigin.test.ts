@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Request, Response } from "express";
 
-const envMock = vi.hoisted(() => ({ env: { WEB_URL: "https://futix.example", NODE_ENV: "production" } }));
+const envMock = vi.hoisted(() => ({
+  env: { WEB_URL: "https://futix.example", NODE_ENV: "production", WEB_EXTRA_ORIGINS: undefined as string | undefined },
+}));
 vi.mock("../env.js", () => envMock);
 
 import { rejectForeignOrigin } from "./sameOrigin.js";
@@ -38,5 +40,28 @@ describe("rejectForeignOrigin (global CSRF guard)", () => {
 
   it.each(["GET", "HEAD", "OPTIONS"])("safe method %s is never blocked, whatever the origin", (method) => {
     expect(run(method, { origin: "https://evil.example" })).toBeUndefined();
+  });
+});
+
+describe("origin matching is tolerant of formatting (a mismatch would block every POST in production)", () => {
+  it("a trailing slash or different case in WEB_URL / the Origin header does not matter", () => {
+    envMock.env.WEB_URL = "https://Futix.example/";
+    expect(run("POST", { origin: "https://futix.example" })).toBeUndefined();
+    expect(run("POST", { origin: "HTTPS://FUTIX.EXAMPLE/" })).toBeUndefined();
+    envMock.env.WEB_URL = "https://futix.example";
+  });
+
+  it("WEB_EXTRA_ORIGINS lets a second domain (custom domain next to *.vercel.app) through", () => {
+    envMock.env.WEB_EXTRA_ORIGINS = " https://futix.app , https://futix-preview.vercel.app/ ";
+    expect(run("POST", { origin: "https://futix.app" })).toBeUndefined();
+    expect(run("DELETE", { origin: "https://futix-preview.vercel.app" })).toBeUndefined();
+    expect(run("POST", { origin: "https://evil.example" })).toMatchObject({ status: 403 });
+    envMock.env.WEB_EXTRA_ORIGINS = undefined;
+  });
+
+  it("an empty WEB_EXTRA_ORIGINS does not accidentally allow an empty/odd origin", () => {
+    envMock.env.WEB_EXTRA_ORIGINS = ",,";
+    expect(run("POST", { origin: "" })).toMatchObject({ status: 403 });
+    envMock.env.WEB_EXTRA_ORIGINS = undefined;
   });
 });

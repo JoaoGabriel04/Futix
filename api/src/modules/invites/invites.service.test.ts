@@ -51,6 +51,14 @@ beforeEach(() => {
 // ══════════════════════════════════════════════════════════════════════════════
 
 describe("useInvite — single use is enforced atomically", () => {
+  it("returns the room and the resulting status (the screen routes by it)", async () => {
+    prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+    prismaMock.room.findUnique.mockResolvedValue(openRoom({ requireApproval: true }));
+    prismaMock.roomMember.create.mockResolvedValue({ id: "m", playRole: "LINE", status: "PENDING" });
+
+    await expect(useInvite("token", "user-1")).resolves.toEqual({ roomId: "room-1", status: "PENDING" });
+  });
+
   it("claims the invite with a conditional update (usedAt must still be NULL)", async () => {
     prismaMock.invite.findUnique.mockResolvedValue(validInvite());
     prismaMock.room.findUnique.mockResolvedValue(openRoom());

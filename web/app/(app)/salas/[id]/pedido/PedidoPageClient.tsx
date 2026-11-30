@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Calendar, Hand, Hourglass, MapPin, Users } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { Badge } from "../../../../../components/ui/Badge";
 import { Button } from "../../../../../components/ui/Button";
 import { apiFetch } from "../../../../../lib/api";
 import { useRoom } from "../../../../../hooks/useRoom";
+import { useRoomEvents } from "../../../../../hooks/useRoomEvents";
 
 interface PedidoPageClientProps {
   id: string;
@@ -29,8 +30,27 @@ function RoleChip({ playRole }: { playRole: string }) {
 
 export function PedidoPageClient({ id }: PedidoPageClientProps) {
   const router = useRouter();
-  const { room } = useRoom(id);
+  const { room, mutate } = useRoom(id);
   const [cancelling, setCancelling] = useState(false);
+
+  // The decision about this request arrives on the personal channel (a pending person is not in the
+  // room channel yet): refetch when it does.
+  useRoomEvents(id, () => mutate(), { joinRoom: false });
+
+  // React to the organizer's answer: accepted -> the room; waitlisted -> the room (badge Espera); declined -> say so
+  const myStatus = room?.myMember?.status;
+  useEffect(() => {
+    if (myStatus === "CONFIRMED") {
+      toast.success("Pedido aceito! Você está na sala.");
+      router.replace(`/salas/${id}`);
+    } else if (myStatus === "WAITLIST") {
+      toast.success("Pedido aceito: você entrou na lista de espera.");
+      router.replace(`/salas/${id}`);
+    } else if (myStatus === "REJECTED") {
+      toast.error("O organizador recusou o seu pedido.");
+      router.replace(`/salas/${id}`);
+    }
+  }, [myStatus, id, router]);
 
   const playRole = room?.myMember?.playRole ?? "LINE";
 

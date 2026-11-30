@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { NEXT_COOKIE, safeNextPath } from "../../../lib/redirect";
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -21,8 +22,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       isNew: boolean;
     };
 
-    const destination = isNew ? "/cadastro/perfil" : "/inicio";
+    // a returning user goes back to the link they opened before logging in (the cookie stays for
+    // new accounts, who finish their profile first and are then sent there)
+    const wanted = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value);
+    const destination = isNew ? "/cadastro/perfil" : (wanted ?? "/inicio");
     const response = NextResponse.redirect(new URL(destination, request.url));
+    if (!isNew && wanted) response.cookies.set(NEXT_COOKIE, "", { path: "/", maxAge: 0 });
     response.cookies.set("access_token", accessToken, { ...COOKIE_OPTS, maxAge: 900 });
     response.cookies.set("refresh_token", refreshToken, { ...COOKIE_OPTS, maxAge: 2_592_000 });
     return response;

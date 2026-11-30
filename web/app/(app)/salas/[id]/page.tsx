@@ -15,6 +15,7 @@ import { EmptyState } from "../../../../components/ui/EmptyState";
 import { ErrorState } from "../../../../components/ui/ErrorState";
 import { useRoom } from "../../../../hooks/useRoom";
 import type { RoomMemberSummary } from "../../../../hooks/useRoom";
+import { useRoomEvents } from "../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../hooks/useDraw";
 import { useRoomSession } from "../../../../hooks/useRoomSession";
 import { apiFetch } from "../../../../lib/api";
@@ -75,6 +76,8 @@ export default function SalaPage() {
   const [shareCopied, setShareCopied] = useState(false);
   const [showLeave, setShowLeave] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  // approvals, new people and lock/unlock show up without reloading
+  useRoomEvents(id, () => mutate());
 
   if (isLoading) return <SalaLoading />;
   if (error) return <ErrorState onRetry={() => mutate()} />;
@@ -123,8 +126,9 @@ export default function SalaPage() {
 
   const sharePayload = {
     title: room.title,
-    text: `${room.title} · ${dataHora} · ${room.location}. Bora jogar? Peça para entrar na sala:`,
-    url: typeof window !== "undefined" ? `${window.location.origin}/salas/${id}` : `/salas/${id}`,
+    text: `${room.title} · ${dataHora} · ${room.location}. Bora jogar? Escolha sua função e peça para entrar:`,
+    // straight to the "how will you play?" step, so whoever opens it can request a place at once
+    url: typeof window !== "undefined" ? `${window.location.origin}/salas/${id}/entrar` : `/salas/${id}/entrar`,
   };
 
   const memberBadge: BadgeStatus | null = myMember
@@ -536,8 +540,8 @@ export default function SalaPage() {
           </button>
         </div>
         <p className="text-caption-regular text-text-muted">
-          Quem abrir o link vê a sala e pode pedir para entrar. A entrada continua sujeita à
-          aprovação do organizador.
+          Quem abrir o link escolhe a função (linha ou goleiro) e envia o pedido. A entrada
+          continua sujeita à aprovação do organizador.
         </p>
         <Button variant="Primary" size="Large" className="w-full" onClick={handleCopyShare}>
           {shareCopied ? "Link copiado!" : "Copiar link"}

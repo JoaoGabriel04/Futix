@@ -6,6 +6,9 @@ const envSchema = z
     PORT: z.coerce.number().default(4000),
     DATABASE_URL: z.string().min(1),
     JWT_SECRET: z.string().min(32),
+    // Extra web origins allowed to call the API, comma separated (e.g. a custom domain next to the
+    // *.vercel.app one). WEB_URL is always allowed.
+    WEB_EXTRA_ORIGINS: z.string().optional(),
     // Shared secret between the web app and the API. When set, rate limits trust the client address
     // the web app forwards (x-client-ip) and nothing a caller can forge (see lib/clientIp.ts).
     // Blank or whitespace-padded values (a variable created empty, a pasted trailing newline) are

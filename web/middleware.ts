@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { NEXT_COOKIE, nextCookieAttributes, safeNextPath } from "./lib/redirect";
 
 // Rotas de auth: bloqueadas para quem já está autenticado
 const AUTH_PATHS = ["/entrar", "/cadastro"];
@@ -76,9 +77,15 @@ export async function middleware(req: NextRequest) {
     return response;
   }
 
+  // Remember where this visitor was going (a shared room, an invite) so login can take them back
+  const wanted = safeNextPath(`${req.nextUrl.pathname}${req.nextUrl.search}`);
   const url = req.nextUrl.clone();
   url.pathname = "/entrar";
-  return NextResponse.redirect(url);
+  url.search = "";
+  const response = NextResponse.redirect(url);
+  // (Next encodes the cookie value itself: encoding it here too made it double-encoded)
+  if (wanted) response.cookies.set(NEXT_COOKIE, wanted, nextCookieAttributes());
+  return response;
 }
 
 export const config = {

@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { consumeNextPath } from "../../../lib/redirect";
 import { Shield, Shuffle, Timer } from "lucide-react";
 import { Input } from "../../../components/ui/Input";
 import { GoogleIcon, DiscordIcon } from "../../../components/ui/SocialIcons";
@@ -38,7 +39,7 @@ export function EntrarClient() {
       });
 
       if (response.ok) {
-        router.push("/inicio");
+        router.push(consumeNextPath() ?? "/inicio");
         return;
       }
 

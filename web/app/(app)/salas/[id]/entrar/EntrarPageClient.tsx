@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Hand, Info, Users } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +21,13 @@ export function EntrarPageClient({ id }: EntrarPageClientProps) {
   const [playRole, setPlayRole] = useState<"LINE" | "GOALKEEPER" | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // This page is where a shared link lands. Somebody who already asked (or is already in) must not
+  // be asked again: send them where their request/place is.
+  useEffect(() => {
+    if (!room?.myMember) return;
+    router.replace(room.myMember.status === "PENDING" ? `/salas/${id}/pedido` : `/salas/${id}`);
+  }, [room?.myMember, router, id]);
 
   const lineRestantes = room ? room.lineSlots - room.confirmedLine : 0;
   const gkRestantes = room ? room.goalkeeperSlots - room.confirmedGoalkeepers : 0;
@@ -72,6 +79,26 @@ export function EntrarPageClient({ id }: EntrarPageClientProps) {
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  // A room that stopped taking people (draw done, canceled...) cannot receive requests
+  if (room && !room.myMember && room.status !== "OPEN") {
+    return (
+      <div className="flex flex-col gap-[var(--space-lg)] p-[var(--space-lg)]">
+        <button
+          type="button"
+          onClick={() => router.push(`/salas/${id}`)}
+          className="self-start text-text-secondary hover:text-text-primary transition-colors"
+          aria-label="Voltar"
+        >
+          <ArrowLeft size={20} />
+        </button>
+        <h1 className="text-heading-h2 text-text-primary">Esta sala não aceita novos pedidos</h1>
+        <p className="text-body-regular text-text-secondary">
+          O organizador já fechou a entrada de {room.title}. Fale com ele se ainda quiser jogar.
+        </p>
+      </div>
+    );
   }
 
   return (
