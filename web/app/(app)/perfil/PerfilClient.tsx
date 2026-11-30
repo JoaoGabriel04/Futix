@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, ImageIcon, LogOut, Mail, Phone, Target, Trash2, User } from "lucide-react";
 import { toast } from "sonner";
+import { AdminLink } from "../../../components/domain/AdminLink";
 import { Button } from "../../../components/ui/Button";
 import { BottomSheet } from "../../../components/ui/BottomSheet";
 import { Input } from "../../../components/ui/Input";
@@ -233,6 +234,8 @@ export function PerfilClient() {
           </div>
         </div>
 
+        <AdminLink />
+
         {/* Logout */}
         <Button variant="Danger" size="Large" className="w-full" onClick={handleLogout}>
           <LogOut size={18} />
@@ -386,6 +389,8 @@ export function PerfilClient() {
                 </Button>
               </div>
             </div>
+
+            <AdminLink />
 
             {/* Logout */}
             <Button variant="Danger" size="Large" className="w-full" onClick={handleLogout}>
