@@ -48,7 +48,8 @@ export function PedidoPageClient({ id }: PedidoPageClientProps) {
     if (!room?.myMember) return;
     setCancelling(true);
     try {
-      await apiFetch(`/rooms/${id}/members/${room.myMember.id}`, { method: "DELETE" });
+      // Withdrawing a pending request is the same call as leaving: DELETE /rooms/:id/join.
+      await apiFetch(`/rooms/${id}/join`, { method: "DELETE" });
       router.push(`/salas/${id}`);
     } catch (e: unknown) {
       toast.error((e as { message?: string }).message ?? "Erro ao cancelar pedido.");

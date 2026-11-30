@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import type { JoinRoomInput } from "@fut/shared";
 import {
   autoPromoteWaitlist,
+  assertNoActiveMatch,
   lockRoomRow,
   placeMember,
   renumberWaitlist,
@@ -16,6 +17,31 @@ function tryEmit(roomId: string, event: string, payload: unknown): void {
     .then(({ getIo }) => {
       try {
         getIo().to(`room:${roomId}`).emit(event, payload);
+      } catch {}
+    })
+    .catch(() => {});
+}
+
+/**
+ * An approve/reject decision, told to the room's organizers (room channel) and to the person
+ * decided on, who is not in the room channel yet and listens on their personal one so their
+ * "waiting for approval" screen can react at once (call after commit).
+ */
+function announceDecision(
+  roomId: string,
+  member: { id: string; userId: string; status: string; waitlistPosition: number | null },
+): void {
+  const payload = {
+    memberId: member.id,
+    roomId,
+    status: member.status,
+    waitlistPosition: member.waitlistPosition,
+  };
+  tryEmit(roomId, "member:updated", payload);
+  import("../../socket.js")
+    .then(({ getIo }) => {
+      try {
+        getIo().to(`user:${member.userId}`).emit("member:updated", payload);
       } catch {}
     })
     .catch(() => {});
@@ -75,8 +101,9 @@ export async function joinRoom(
   roomId: string,
   data: JoinRoomInput,
 ): Promise<RoomMember> {
+  let member: RoomMember;
   try {
-    return await roomTransaction(async (tx) => {
+    member = await roomTransaction(async (tx) => {
       await lockRoomRow(tx, roomId);
 
       const room = await tx.room.findUnique({
@@ -131,6 +158,17 @@ export async function joinRoom(
     }
     throw err;
   }
+
+  // Lets the organizers' screens show the new request (or the new confirmed/waitlisted
+  // member, when the room has no approval step) without polling.
+  tryEmit(roomId, "member:requested", {
+    memberId: member.id,
+    userId,
+    playRole: member.playRole,
+    status: member.status,
+  });
+
+  return member;
 }
 
 /**
@@ -205,7 +243,7 @@ export async function approveMember(
   roomId: string,
   memberId: string,
 ): Promise<RoomMember> {
-  return roomTransaction(async (tx) => {
+  const approved = await roomTransaction(async (tx) => {
     // Room-level lock: serialises every approval/join/leave of this room, so two
     // approvers can no longer both see "one slot left" and overbook it.
     await lockRoomRow(tx, roomId);
@@ -252,6 +290,9 @@ export async function approveMember(
       },
     });
   });
+
+  announceDecision(roomId, approved);
+  return approved;
 }
 
 /**
@@ -264,17 +305,27 @@ export async function rejectMember(
 ): Promise<RoomMember> {
   const member = await prisma.roomMember.findFirst({
     where: { id: memberId, roomId },
+    include: { room: { select: { status: true } } },
   });
 
   if (!member) {
     throw makeError("Membro não encontrado.", 404, "NOT_FOUND");
   }
 
+  // Requests are only decided while the room is still taking players (same rule as approving).
+  if (member.room.status !== "OPEN" && member.room.status !== "LOCKED") {
+    throw makeError(
+      "Só é possível recusar pedidos com a sala aberta ou travada.",
+      400,
+      "ROOM_NOT_OPEN",
+    );
+  }
+
   if (member.status !== "PENDING") {
     throw makeError("O membro não está pendente.", 400, "INVALID_STATUS");
   }
 
-  return prisma.roomMember.update({
+  const rejected = await prisma.roomMember.update({
     where: { id: memberId },
     data: {
       status: "REJECTED",
@@ -282,6 +333,9 @@ export async function rejectMember(
       decidedAt: new Date(),
     },
   });
+
+  announceDecision(roomId, rejected);
+  return rejected;
 }
 
 /**
@@ -524,6 +578,11 @@ export async function removeMember(
 
   const playRole = member.playRole as PlayRoleValue;
 
+  // A finished or canceled room is history: nobody is removed from it.
+  if (member.room.status === "FINISHED" || member.room.status === "CANCELED") {
+    throw makeError("Não é possível remover jogadores de uma sala encerrada.", 400, "ROOM_CLOSED");
+  }
+
   const promotedIds = await roomTransaction(async (tx) => {
     await lockRoomRow(tx, roomId);
 
@@ -532,6 +591,9 @@ export async function removeMember(
       if (member.status === "WAITLIST") await renumberWaitlist(tx, roomId, playRole);
       return [] as string[];
     }
+
+    // Someone who is playing (or on the roster) is never removed in the middle of a match.
+    await assertNoActiveMatch(tx, roomId);
 
     if (member.room.status === "DRAWN" || member.room.status === "LIVE") {
       // After the draw vacancies are filled through the substitution flow, never automatically.
@@ -582,15 +644,18 @@ export async function markAbsent(
     throw makeError("Não é possível marcar ausência neste estado da sala.", 400, "INVALID_ROOM_STATUS");
   }
 
-  const [updated] = await prisma.$transaction([
-    prisma.roomMember.update({
+  const updated = await roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+    await assertNoActiveMatch(tx, roomId);
+    const noShow = await tx.roomMember.update({
       where: { id: memberId },
       data: { status: "NO_SHOW" },
-    }),
-    prisma.memberAuditLog.create({
+    });
+    await tx.memberAuditLog.create({
       data: { roomId, memberId, actorId, action: "NO_SHOW" },
-    }),
-  ]);
+    });
+    return noShow;
+  });
 
   tryEmit(roomId, "member:updated", { memberId, status: "NO_SHOW" });
 
@@ -608,7 +673,12 @@ export async function substitutePlayer(
   absentMemberId: string,
   substituteRoomMemberId: string,
 ): Promise<{ substituteMember: RoomMember; teamId: string }> {
-  return prisma.$transaction(async (tx) => {
+  return roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+    // A substitute takes the court from the NEXT match on; doing it with a match running would
+    // leave that match's roster (a snapshot) out of sync with the team.
+    await assertNoActiveMatch(tx, roomId);
+
     const absent = await tx.roomMember.findFirst({
       where: { id: absentMemberId, roomId },
       select: { id: true, userId: true, playRole: true, status: true },
@@ -663,6 +733,8 @@ export async function substitutePlayer(
       where: { id: substitute.id },
       data: { status: "CONFIRMED", waitlistPosition: null },
     });
+    // the waitlist loses one person: close the gap in its numbering
+    await renumberWaitlist(tx, roomId, substitute.playRole as PlayRoleValue);
 
     // R58 — record the substitution.
     await tx.memberAuditLog.create({

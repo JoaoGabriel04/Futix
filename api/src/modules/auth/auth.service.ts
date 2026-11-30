@@ -182,7 +182,7 @@ export async function linkOAuthIdentity(
 
 export function setAuthCookies(res: Response, userId: string, sessionVersion: number): void {
   const accessToken = signAccess(userId, sessionVersion);
-  const refreshToken = signRefresh(userId);
+  const refreshToken = signRefresh(userId, sessionVersion);
 
   res.cookie("access_token", accessToken, cookieOptions(ACCESS_TOKEN_MAX_AGE));
   res.cookie("refresh_token", refreshToken, cookieOptions(REFRESH_TOKEN_MAX_AGE));

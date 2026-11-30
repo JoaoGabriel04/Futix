@@ -1,14 +1,21 @@
 import jwt from "jsonwebtoken";
 import { env } from "../env.js";
 
+// Every token carries a `type`, and each endpoint accepts only the type it expects. Without it a
+// refresh token (30 days, no session version) or a socket token (handed to browser JS) could be
+// presented as an access token and would skip the sessionVersion check that password changes rely on.
+export type SessionTokenType = "access" | "refresh";
+
 export function signAccess(userId: string, sessionVersion: number): string {
-  return jwt.sign({ userId, sessionVersion }, env.JWT_SECRET, {
+  return jwt.sign({ userId, sessionVersion, type: "access" }, env.JWT_SECRET, {
     expiresIn: env.JWT_EXPIRES_IN,
   } as jwt.SignOptions);
 }
 
-export function signRefresh(userId: string): string {
-  return jwt.sign({ userId }, env.JWT_SECRET, {
+// The refresh token carries the session version too, so changing the password (which bumps it)
+// also kills every refresh token issued before.
+export function signRefresh(userId: string, sessionVersion: number): string {
+  return jwt.sign({ userId, sessionVersion, type: "refresh" }, env.JWT_SECRET, {
     expiresIn: env.REFRESH_EXPIRES_IN,
   } as jwt.SignOptions);
 }
@@ -171,7 +178,10 @@ export function verifySocketToken(token: string): { userId: string } {
   return { userId: (decoded as { userId: string }).userId };
 }
 
-export function verifyToken(token: string): { userId: string; sessionVersion: number | undefined } {
+export function verifyToken(
+  token: string,
+  expectedType: SessionTokenType = "access",
+): { userId: string; sessionVersion: number | undefined } {
   let decoded: unknown;
 
   try {
@@ -197,7 +207,15 @@ export function verifyToken(token: string): { userId: string; sessionVersion: nu
     throw error;
   }
 
-  const payload = decoded as { userId: string; sessionVersion?: unknown };
+  const payload = decoded as { userId: string; sessionVersion?: unknown; type?: unknown };
+
+  if (payload.type !== expectedType) {
+    const error = new Error("Token inválido.") as Error & { status: number; code: string };
+    error.status = 401;
+    error.code = "UNAUTHORIZED";
+    throw error;
+  }
+
   const sessionVersion =
     typeof payload.sessionVersion === "number" ? payload.sessionVersion : undefined;
 

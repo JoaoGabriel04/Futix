@@ -149,6 +149,36 @@ html {
 }
 
 /* ─────────────────────────────────────────
+   Campos de formulário no celular
+   ───────────────────────────────────────── */
+/* O Safari do iPhone dá zoom automático ao focar um campo com fonte menor que 16px e deixa a
+   página ampliada, com barra de rolagem lateral (era o que acontecia ao criar uma sala).
+   Os campos usam 15px (.text-body-regular), então no celular sobem para 16px. O seletor é mais
+   específico que a classe de tipografia de propósito. */
+@media (max-width: 1023px) {
+  :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    font-size: 16px;
+  }
+}
+
+/* Campos de data/hora nativos têm largura intrínseca própria no WebKit/iOS e podem empurrar o
+   layout para além da tela; aqui eles respeitam o contêiner. */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type="datetime-local"]::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
+}
+
+/* ─────────────────────────────────────────
    Utilitários de tipografia
    ───────────────────────────────────────── */
 .text-display-h1 {

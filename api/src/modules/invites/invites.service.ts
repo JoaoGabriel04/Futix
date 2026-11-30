@@ -132,8 +132,11 @@ export async function useInvite(
 ): Promise<{ roomId: string }> {
   const tokenHash = hashToken(token);
 
+  let joined: { id: string; playRole: string; status: string } | null = null;
+  let result: { roomId: string };
+
   try {
-    return await roomTransaction(async (tx) => {
+    result = await roomTransaction(async (tx) => {
       const invite = await tx.invite.findUnique({ where: { tokenHash } });
 
       if (!invite) {
@@ -181,7 +184,7 @@ export async function useInvite(
       }
 
       if (room.requireApproval) {
-        await tx.roomMember.create({
+        joined = await tx.roomMember.create({
           data: {
             roomId: invite.roomId,
             userId,
@@ -194,7 +197,7 @@ export async function useInvite(
       } else {
         // No approval step: respect the slots (a full role means the waitlist).
         const placement = await placeMember(tx, invite.roomId, playRole);
-        await tx.roomMember.create({
+        joined = await tx.roomMember.create({
           data: {
             roomId: invite.roomId,
             userId,
@@ -216,4 +219,23 @@ export async function useInvite(
     }
     throw err;
   }
+
+  // Same event as a direct join, so the organizers' screens update without polling.
+  if (joined) {
+    const member: { id: string; playRole: string; status: string } = joined;
+    import("../../socket.js")
+      .then(({ getIo }) => {
+        try {
+          getIo().to(`room:${result.roomId}`).emit("member:requested", {
+            memberId: member.id,
+            userId,
+            playRole: member.playRole,
+            status: member.status,
+          });
+        } catch {}
+      })
+      .catch(() => {});
+  }
+
+  return result;
 }

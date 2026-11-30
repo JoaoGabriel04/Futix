@@ -21,6 +21,7 @@ const { prismaMock } = vi.hoisted(() => {
       updateMany: vi.fn(),
     },
     memberAuditLog: { create: vi.fn() },
+    match: { findFirst: vi.fn() },
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
   };
@@ -49,6 +50,8 @@ import {
   addCoOrganizer,
   removeCoOrganizer,
   removeMember,
+  markAbsent,
+  substitutePlayer,
 } from "./members.service.js";
 
 // ── shared fixtures ────────────────────────────────────────────────────────────
@@ -824,5 +827,80 @@ describe("removeMember — co-organizers", () => {
     await removeMember("co-1", "room-1", "member-1");
 
     expect(prismaMock.roomMember.delete).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Regra do produto: jogadores só mudam FORA de partida ao vivo
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("no player changes during a live match", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    passthroughTransaction();
+    prismaMock.match.findFirst.mockResolvedValue({ id: "match-live" }); // a match is running
+  });
+
+  it("markAbsent is refused (409 MATCH_IN_PROGRESS) and changes nothing", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(
+      fakeMember({ status: "CONFIRMED", role: "PLAYER", room: { status: "LIVE" } }),
+    );
+
+    await expect(markAbsent("org-1", "room-1", "member-1")).rejects.toMatchObject({
+      code: "MATCH_IN_PROGRESS",
+      status: 409,
+    });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+  });
+
+  it("removing a confirmed player is refused", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(
+      fakeMember({ status: "CONFIRMED", role: "PLAYER", room: { status: "LIVE" } }),
+    );
+
+    await expect(removeMember("org-1", "room-1", "member-1")).rejects.toMatchObject({ code: "MATCH_IN_PROGRESS" });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+  });
+
+  it("substituting is refused", async () => {
+    await expect(substitutePlayer("org-1", "room-1", "absent-1", "sub-1")).rejects.toMatchObject({
+      code: "MATCH_IN_PROGRESS",
+      status: 409,
+    });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+  });
+
+  it("between matches (no live match) the same actions are allowed", async () => {
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.roomMember.findFirst.mockResolvedValue(
+      fakeMember({ status: "CONFIRMED", role: "PLAYER", room: { status: "LIVE" } }),
+    );
+    prismaMock.roomMember.update.mockResolvedValue(fakeMember({ status: "NO_SHOW" }));
+
+    await expect(markAbsent("org-1", "room-1", "member-1")).resolves.toBeDefined();
+  });
+
+  it("removing someone from a pending/waitlist is not blocked by a live match", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(
+      fakeMember({ status: "WAITLIST", role: "PLAYER", room: { status: "LIVE" } }),
+    );
+    prismaMock.roomMember.findMany.mockResolvedValue([]);
+
+    await expect(removeMember("org-1", "room-1", "member-1")).resolves.toBeUndefined();
+    expect(prismaMock.roomMember.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["DRAWN", "LIVE", "FINISHED", "CANCELED"])("rejecting a request is refused when the room is %s", async (status) => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "PENDING", room: { status } }));
+
+    await expect(rejectMember("org-1", "room-1", "member-1")).rejects.toMatchObject({ code: "ROOM_NOT_OPEN" });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["FINISHED", "CANCELED"])("removing a player from a %s room is refused", async (status) => {
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "CONFIRMED", room: { status } }));
+
+    await expect(removeMember("org-1", "room-1", "member-1")).rejects.toMatchObject({ code: "ROOM_CLOSED" });
   });
 });

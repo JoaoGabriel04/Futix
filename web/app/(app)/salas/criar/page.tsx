@@ -157,21 +157,21 @@ export default function CriarSalaPage() {
               dica="Mínimo 2"
               value={lineSlots}
               min={2}
-              max={99}
+              max={100}
               onChange={setLineSlots}
             />
             <StepperRow
               titulo="Jogadores por time"
               value={teamSize}
               min={1}
-              max={99}
+              max={25}
               onChange={setTeamSize}
             />
             <StepperRow
               titulo="Vagas de goleiro"
               value={goalkeeperSlots}
               min={0}
-              max={20}
+              max={10}
               onChange={setGoalkeeperSlots}
             />
 

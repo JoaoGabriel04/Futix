@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
 import { getIo } from "../../socket.js";
 import { WEIGHT_VALUE } from "@fut/shared";
+import { lockRoomRow } from "../members/capacity.js";
 
 // ── types ──────────────────────────────────────────────────────────────────────
 
@@ -145,21 +146,34 @@ export async function startRoom(
     throw makeError("A sala já foi iniciada.", 400, "ROOM_NOT_STARTED");
   }
 
-  // R53: mark absent members as NO_SHOW before drawing
-  if (absentMemberIds.length > 0) {
-    await prisma.roomMember.updateMany({
-      where: {
-        id: { in: absentMemberIds },
-        roomId,
-        status: "CONFIRMED",
-      },
-      data: { status: "NO_SHOW" },
+  // R53 presence list. It is validated first and only WRITTEN together with the draw (below), so
+  // a start that fails (not enough players, a race, an error) no longer leaves people marked
+  // absent for good. The organizer cannot be marked absent: that would lock them out of the room.
+  const absentIds = [...new Set(absentMemberIds)];
+  if (absentIds.length > 0) {
+    const found = await prisma.roomMember.findMany({
+      where: { id: { in: absentIds }, roomId },
+      select: { id: true, role: true, status: true },
     });
+    if (found.length !== absentIds.length) {
+      throw makeError("Há ausentes que não pertencem a esta sala.", 400, "INVALID_ABSENT");
+    }
+    if (found.some((m) => m.role === "ORGANIZER")) {
+      throw makeError("O organizador não pode ser marcado como ausente.", 400, "INVALID_ABSENT");
+    }
+    if (found.some((m) => m.status !== "CONFIRMED")) {
+      throw makeError("Só jogadores confirmados podem ser marcados como ausentes.", 400, "INVALID_ABSENT");
+    }
   }
 
-  // Load confirmed LINE members (excludes NO_SHOW after update above)
+  // Confirmed LINE members, minus the ones declared absent
   const lineMembers = await prisma.roomMember.findMany({
-    where: { roomId, status: "CONFIRMED", playRole: "LINE" },
+    where: {
+      roomId,
+      status: "CONFIRMED",
+      playRole: "LINE",
+      ...(absentIds.length > 0 && { id: { notIn: absentIds } }),
+    },
     select: { userId: true, user: { select: { name: true } } },
   });
 
@@ -218,21 +232,35 @@ export async function startRoom(
     });
   }
 
-  // Transaction: update room + create draw
-  const [draw] = await prisma.$transaction([
-    prisma.draw.create({
+  // Transaction: move the room to DRAWN + create the draw. The status change is conditional
+  // (OPEN/LOCKED -> DRAWN), so when two "start room" requests race only one wins and the
+  // other is refused instead of creating a second draw.
+  const draw = await prisma.$transaction(async (tx) => {
+    const moved = await tx.room.updateMany({
+      where: { id: roomId, status: { in: ["OPEN", "LOCKED"] } },
+      data: { status: "DRAWN", startedAt: new Date() },
+    });
+    if (moved.count === 0) {
+      throw makeError("A sala já foi iniciada.", 409, "ROOM_STARTED");
+    }
+    if (absentIds.length > 0) {
+      await tx.roomMember.updateMany({
+        where: { id: { in: absentIds }, roomId, status: "CONFIRMED" },
+        data: { status: "NO_SHOW" },
+      });
+      await tx.memberAuditLog.createMany({
+        data: absentIds.map((memberId) => ({ roomId, memberId, actorId: userId, action: "NO_SHOW" })),
+      });
+    }
+    return tx.draw.create({
       data: {
         roomId,
         createdById: userId,
         teams: { create: teamsData },
       },
       include: { teams: true },
-    }),
-    prisma.room.update({
-      where: { id: roomId },
-      data: { status: "DRAWN", startedAt: new Date() },
-    }),
-  ]);
+    });
+  });
 
   // Emit socket event
   try {
@@ -341,12 +369,19 @@ export async function drawTeams(userId: string, roomId: string): Promise<DrawRes
     teamsData.push({ name: "Sem time", playerIds: leftoverIds, queuePosition: -1, consecutiveWins: 0 });
   }
 
-  const [draw] = await prisma.$transaction([
-    prisma.draw.create({
+  // Re-check under the room lock: between the read above and now the organizer may have
+  // started the first match, and a draw after that point would shuffle teams already playing.
+  const draw = await prisma.$transaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+    const current = await tx.room.findUnique({ where: { id: roomId }, select: { status: true } });
+    if (current?.status !== "DRAWN") {
+      throw makeError("O sorteio está bloqueado após o início das partidas.", 423, "DRAW_LOCKED");
+    }
+    return tx.draw.create({
       data: { roomId, createdById: userId, teams: { create: teamsData } },
       include: { teams: true },
-    }),
-  ]);
+    });
+  });
 
   try {
     getIo().to(`room:${roomId}`).emit("room:redrawn", { roomId });

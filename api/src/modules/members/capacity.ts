@@ -28,6 +28,27 @@ export function roomTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   return prisma.$transaction(fn, { maxWait: 15_000, timeout: 30_000 });
 }
 
+/**
+ * Product rule: players are only changed OUTSIDE a live match. While a match is running (or
+ * paused) its rosters are a snapshot, so marking someone absent, removing or substituting a
+ * player would leave the match disagreeing with the room (a removed player could still score,
+ * a substitute could not). Between matches everything is allowed.
+ */
+export async function assertNoActiveMatch(db: Pick<Tx, "match">, roomId: string): Promise<void> {
+  const active = await db.match.findFirst({
+    where: { roomId, status: { in: ["LIVE", "PAUSED"] } },
+    select: { id: true },
+  });
+  if (active) {
+    const error = new Error(
+      "Há uma partida em andamento. Encerre a partida antes de mudar os jogadores.",
+    ) as Error & { status: number; code: string };
+    error.status = 409;
+    error.code = "MATCH_IN_PROGRESS";
+    throw error;
+  }
+}
+
 /** Serialises concurrent slot changes for one room (released at commit/rollback). */
 export async function lockRoomRow(tx: Tx, roomId: string): Promise<void> {
   await tx.$executeRaw`SELECT 1 FROM "Room" WHERE id = ${roomId} FOR UPDATE`;

@@ -9,7 +9,7 @@ export async function handleRegister(req: Request, res: Response): Promise<void>
   const body = registerSchema.parse(req.body);
   const user = await registerWithEmail(body.name, body.email, body.password);
   const accessToken = signAccess(user.id, user.sessionVersion);
-  const refreshToken = signRefresh(user.id);
+  const refreshToken = signRefresh(user.id, user.sessionVersion);
   res.status(201).json({ user, accessToken, refreshToken });
 }
 
@@ -17,7 +17,7 @@ export async function handleLogin(req: Request, res: Response): Promise<void> {
   const body = loginSchema.parse(req.body);
   const user = await loginWithEmail(body.email, body.password);
   const accessToken = signAccess(user.id, user.sessionVersion);
-  const refreshToken = signRefresh(user.id);
+  const refreshToken = signRefresh(user.id, user.sessionVersion);
   res.json({ user, accessToken, refreshToken });
 }
 
@@ -59,8 +59,9 @@ export function handleRefresh(req: Request, res: Response): void {
   }
 
   let userId: string;
+  let tokenVersion: number | undefined;
   try {
-    ({ userId } = verifyToken(refreshToken));
+    ({ userId, sessionVersion: tokenVersion } = verifyToken(refreshToken, "refresh"));
   } catch {
     res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Sessão expirada." } });
     return;
@@ -73,8 +74,14 @@ export function handleRefresh(req: Request, res: Response): void {
         res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Sessão expirada." } });
         return;
       }
+      // A refresh token issued before the last password change carries an older session
+      // version: refuse it, otherwise a stolen refresh token would outlive the password change.
+      if (tokenVersion !== user.sessionVersion) {
+        res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Sessão expirada." } });
+        return;
+      }
       const accessToken = signAccess(userId, user.sessionVersion);
-      const newRefreshToken = signRefresh(userId);
+      const newRefreshToken = signRefresh(userId, user.sessionVersion);
       res.json({ accessToken, refreshToken: newRefreshToken });
     })
     .catch(() => {

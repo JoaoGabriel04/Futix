@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // ── mock prisma ────────────────────────────────────────────────────────────────
 // vi.hoisted() runs before module imports, ensuring the mock objects exist
@@ -670,5 +671,104 @@ describe("endMatch — R29", () => {
       code: "MATCH_FINISHED",
       status: 409,
     });
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Corridas de partida: duas requisições ao mesmo tempo
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("match races", () => {
+  const raceError = (code: string) =>
+    new Prisma.PrismaClientKnownRequestError("unique constraint", { code, clientVersion: "5.22.0" });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+  });
+
+  it("endMatch: the loser of two simultaneous ends gets 409 MATCH_FINISHED, not a 500", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE" }));
+    prismaMock.$transaction.mockRejectedValue(raceError("P2002")); // Rotation.matchId already taken
+
+    await expect(endMatch(USER_ORG, MATCH_ID)).rejects.toMatchObject({ code: "MATCH_FINISHED", status: 409 });
+  });
+
+  it("startMatch: the loser of two simultaneous starts gets 409 MATCH_IN_PROGRESS, not a 500", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValue([]);
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM_DRAWN);
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.draw.findFirst.mockResolvedValue(FAKE_DRAW);
+    prismaMock.match.count.mockResolvedValue(0);
+    prismaMock.$transaction.mockRejectedValue(raceError("P2002")); // same (room, number)
+
+    await expect(startMatch(USER_ORG, ROOM_ID)).rejects.toMatchObject({ code: "MATCH_IN_PROGRESS", status: 409 });
+  });
+
+  it("endMatch: other database errors are not disguised", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE" }));
+    prismaMock.$transaction.mockRejectedValue(raceError("P2003"));
+
+    await expect(endMatch(USER_ORG, MATCH_ID)).rejects.toMatchObject({ code: "P2003" });
+  });
+});
+
+describe("match races — stale status inside the transaction", () => {
+  const finishedInsideTx = () =>
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: typeof prismaMock) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        // by the time the transaction runs, a concurrent goal already finished the match
+        match: { ...prismaMock.match, findUnique: vi.fn().mockResolvedValue({ status: "FINISHED" }) },
+      } as unknown as typeof prismaMock),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE" }));
+  });
+
+  it("undoLastGoal: refuses (409) when the match finished after the pre-check, instead of un-scoring a finished match", async () => {
+    finishedInsideTx();
+    await expect(undoLastGoal(USER_ORG, MATCH_ID)).rejects.toMatchObject({ code: "MATCH_FINISHED", status: 409 });
+  });
+
+  it("addGoal: refuses (409) when the match finished after the pre-check", async () => {
+    finishedInsideTx();
+    await expect(
+      addGoal(USER_ORG, MATCH_ID, { teamId: TEAM_A_ID, scorerId: PLAYER_A1 }),
+    ).rejects.toMatchObject({ code: "MATCH_FINISHED", status: 409 });
+  });
+});
+
+describe("startMatch — empty team", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM_DRAWN);
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.draw.findFirst.mockResolvedValue(FAKE_DRAW);
+    prismaMock.match.count.mockResolvedValue(0);
+  });
+
+  it("refuses to start (400 TEAM_EMPTY) when everybody of a court team is gone", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValue([{ userId: PLAYER_B1 }, { userId: PLAYER_B2 }]);
+
+    await expect(startMatch(USER_ORG, ROOM_ID)).rejects.toMatchObject({ code: "TEAM_EMPTY", status: 400 });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("an incomplete team (some players gone) still starts: the organizer sorts it out", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValue([{ userId: PLAYER_A1 }]);
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: typeof prismaMock) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        match: { ...prismaMock.match, create: vi.fn().mockResolvedValue(makeMatch({ status: "LIVE" })) },
+        room: { ...prismaMock.room, update: vi.fn() },
+      } as unknown as typeof prismaMock),
+    );
+
+    await expect(startMatch(USER_ORG, ROOM_ID)).resolves.toMatchObject({ status: "LIVE" });
   });
 });

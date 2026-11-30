@@ -4,7 +4,7 @@ import express, { type Express } from "express";
 import helmet from "helmet";
 import passport from "passport";
 import { env } from "./env.js";
-import { errorHandler } from "./middlewares/error.js";
+import { errorHandler, notFoundHandler } from "./middlewares/error.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { membersRouter } from "./modules/members/members.routes.js";
@@ -46,6 +46,7 @@ export function createApp(): Express {
   app.use("/rooms", roomMatchesRouter);
   app.use("/matches", matchesRouter);
 
+  app.use(notFoundHandler);
   app.use(errorHandler);
 
   return app;

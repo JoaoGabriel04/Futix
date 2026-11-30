@@ -727,7 +727,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                       dica="Quantos jogadores de linha podem confirmar."
                       value={currentLineSlots}
                       min={2}
-                      max={99}
+                      max={100}
                       onChange={setLineSlots}
                     />
                     <StepperRow
@@ -735,7 +735,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                       dica="Cada time sorteado terá esse número de jogadores."
                       value={currentTeamSize}
                       min={1}
-                      max={99}
+                      max={25}
                       onChange={setTeamSize}
                     />
                     <StepperRow
@@ -743,7 +743,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                       dica="Não entram no sorteio. Definidos em quadra."
                       value={currentGoalkeeperSlots}
                       min={0}
-                      max={20}
+                      max={10}
                       onChange={setGoalkeeperSlots}
                     />
                     <div className="bg-accent-subtle rounded-[var(--radius-md)] p-[var(--space-md)] flex gap-[var(--space-sm)] items-start">
@@ -1099,7 +1099,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     dica="Quantos de linha podem confirmar."
                     value={currentLineSlots}
                     min={2}
-                    max={99}
+                    max={100}
                     onChange={setLineSlots}
                   />
                   <StepperRow
@@ -1107,7 +1107,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     dica="Define quantos times saem do sorteio."
                     value={currentTeamSize}
                     min={1}
-                    max={99}
+                    max={25}
                     onChange={setTeamSize}
                   />
                   <StepperRow
@@ -1115,7 +1115,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     dica="Fora do sorteio. Definidos em quadra."
                     value={currentGoalkeeperSlots}
                     min={0}
-                    max={20}
+                    max={10}
                     onChange={setGoalkeeperSlots}
                   />
                   <Button

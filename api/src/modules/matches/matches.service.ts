@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getIo } from "../../socket.js";
 import { GOALS_TO_WIN } from "@fut/shared";
 import type { CreateGoalInput } from "@fut/shared";
+import { withSerializationRetry } from "../../lib/retry.js";
 import { computeRotation, applyRotation } from "./rotation.service.js";
 import type { DrawTeamSnapshot, WeightMap, RotationResult, PrismaTx } from "./rotation.service.js";
 
@@ -21,6 +22,26 @@ function makeError(
 
 // DrawTeam.queuePosition sentinel for the "Sem time" leftover pseudo-team (see draws.service.ts)
 const LEFTOVER_QUEUE_POSITION = -1;
+
+// Losing a race against another end/expiry of the same match surfaces as a unique-constraint
+// (Rotation.matchId) or serialization failure; to the caller that is simply "already ended".
+function asAlreadyFinished(err: unknown): unknown {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2002" || err.code === "P2034")) {
+    return makeError("A partida já foi encerrada.", 409, "MATCH_FINISHED");
+  }
+  return err;
+}
+
+// Payload of match:goal / match:ended after a goal: who scored, who assisted, for which team
+// and when, so clients can render the play without refetching or guessing from the score.
+interface GoalEventPayload {
+  id: string;
+  type: "GOAL" | "OWN_GOAL";
+  teamId: string;
+  scorerId: string | null;
+  assistId: string | null;
+  atSecond: number;
+}
 
 // ── types ──────────────────────────────────────────────────────────────────────
 
@@ -125,7 +146,10 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 export function scheduleMatchTimer(matchId: string, delayMs: number): void {
   clearMatchTimer(matchId);
   const handle = setTimeout(() => {
-    void _expireMatch(matchId);
+    // A rejection here has no caller to report to and, unhandled, would take the whole process down.
+    _expireMatch(matchId).catch((err: unknown) => {
+      console.error(`[match timer] failed to expire match ${matchId}`, err);
+    });
   }, delayMs);
   timers.set(matchId, handle);
 }
@@ -195,6 +219,21 @@ function playedSeconds(
       ? Math.max(0, Math.floor((now.getTime() - match.startedAt.getTime()) / 1000))
       : 0;
   return Math.min(match.elapsedSeconds + running, match.limitSeconds);
+}
+
+// True (after closing the match with endReason TIME) when a LIVE match has used up its time.
+async function expireIfOvertime(match: {
+  id: string;
+  status: string;
+  startedAt: Date;
+  elapsedSeconds: number;
+  limitSeconds: number;
+}): Promise<boolean> {
+  if (match.status !== "LIVE") return false;
+  const used = match.elapsedSeconds + Math.floor((Date.now() - match.startedAt.getTime()) / 1000);
+  if (used < match.limitSeconds) return false;
+  await _expireMatch(match.id);
+  return true;
 }
 
 // ── save rotation helper ───────────────────────────────────────────────────────
@@ -335,6 +374,16 @@ export async function startMatch(userId: string, roomId: string): Promise<MatchF
   const teamAPlayerIds = teamA.playerIds.filter((id) => !goneIds.has(id));
   const teamBPlayerIds = teamB.playerIds.filter((id) => !goneIds.has(id));
 
+  // An incomplete team is the organizer's call (they sort it out on the court), but a match
+  // between a team and nobody makes no sense and used to start silently.
+  if (teamAPlayerIds.length === 0 || teamBPlayerIds.length === 0) {
+    throw makeError(
+      "Um dos times em quadra ficou sem jogadores. Chame substitutos antes de iniciar a partida.",
+      400,
+      "TEAM_EMPTY",
+    );
+  }
+
   // Count existing matches for numbering
   const matchCount = await prisma.match.count({ where: { roomId } });
 
@@ -369,6 +418,13 @@ export async function startMatch(userId: string, roomId: string): Promise<MatchF
     }
 
     return created;
+  }).catch((err: unknown) => {
+    // Two "start match" requests at once compute the same match number: the loser hits the
+    // unique (room, number) constraint. To the caller that is "a match is already running".
+    if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2002" || err.code === "P2034")) {
+      throw makeError("Já existe uma partida em andamento.", 409, "MATCH_IN_PROGRESS");
+    }
+    throw err;
   });
 
   // Schedule timer
@@ -400,6 +456,10 @@ export async function pauseMatch(userId: string, matchId: string): Promise<Match
   if (match.status === "PAUSED") throw makeError("A partida já está pausada.", 409, "MATCH_PAUSED");
 
   await requireOrganizer(userId, match.roomId);
+
+  if (await expireIfOvertime(match)) {
+    throw makeError("O tempo da partida acabou.", 409, "MATCH_FINISHED");
+  }
 
   const now = new Date();
   const additionalSeconds = Math.floor((now.getTime() - match.startedAt.getTime()) / 1000);
@@ -488,6 +548,12 @@ export async function addGoal(
 
   await requireOrganizer(userId, match.roomId);
 
+  // The server timer can fire late or be lost (restart, overload): a goal after the time limit
+  // must not count, so the match is closed here first.
+  if (await expireIfOvertime(match)) {
+    throw makeError("O tempo da partida acabou.", 409, "MATCH_FINISHED");
+  }
+
   // Validate teamId
   if (input.teamId !== match.teamAId && input.teamId !== match.teamBId) {
     throw makeError("Time não encontrado nesta partida.", 404, "NOT_FOUND");
@@ -529,9 +595,24 @@ export async function addGoal(
 
   let rotationResult: ReturnType<typeof computeRotation> | null = null;
 
-  const updated = await prisma.$transaction(async (tx) => {
+  // What the clients need to render the play without refetching (set by the committed attempt).
+  let goalEvent: GoalEventPayload | null = null;
+
+  // Two goals registered at the same time conflict under SERIALIZABLE isolation (P2034): the
+  // loser is simply run again after the winner commits, so no goal is lost.
+  const updated = await withSerializationRetry(() => prisma.$transaction(async (tx) => {
+    // Same stale-read guard as undo: an end/undo/goal that committed after the read above
+    // must not be silently overwritten by this goal.
+    const current = await tx.match.findUnique({ where: { id: matchId }, select: { status: true } });
+    if (!current || current.status === "FINISHED") {
+      throw makeError("A partida já foi encerrada.", 409, "MATCH_FINISHED");
+    }
+    if (current.status === "PAUSED") {
+      throw makeError("A partida está pausada.", 409, "MATCH_PAUSED");
+    }
+
     // Create the event
-    await tx.matchEvent.create({
+    const createdEvent = await tx.matchEvent.create({
       data: {
         matchId,
         type: eventType,
@@ -542,6 +623,14 @@ export async function addGoal(
         createdById: userId,
       },
     });
+    goalEvent = {
+      id: createdEvent.id,
+      type: eventType,
+      teamId: input.teamId,
+      scorerId: input.scorerId ?? null,
+      assistId: input.assistId ?? null,
+      atSecond,
+    };
 
     // Recalculate scores from all non-undone events
     const events = await tx.matchEvent.findMany({
@@ -584,7 +673,7 @@ export async function addGoal(
       where: { id: matchId },
       data: { scoreA, scoreB },
     });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 
   const result = toMatchForOrg(updated as PrismaMatch);
 
@@ -595,11 +684,12 @@ export async function addGoal(
       getIo().to(`room:${match.roomId}`).emit("match:ended", {
         ...matchState(result),
         rotation: rotationResult,
+        event: goalEvent,
       });
     } catch { /* socket not initialized in tests */ }
   } else {
     try {
-      getIo().to(`room:${match.roomId}`).emit("match:goal", matchState(result));
+      getIo().to(`room:${match.roomId}`).emit("match:goal", { ...matchState(result), event: goalEvent });
     } catch { /* socket not initialized in tests */ }
   }
 
@@ -622,7 +712,19 @@ export async function undoLastGoal(userId: string, matchId: string): Promise<Mat
 
   await requireOrganizer(userId, match.roomId);
 
-  const updated = await prisma.$transaction(async (tx) => {
+  let undoneEventId: string | null = null;
+
+  // Same isolation as addGoal: undoing while a goal is being registered must not produce a
+  // score that disagrees with the event list.
+  const updated = await withSerializationRetry(() => prisma.$transaction(async (tx) => {
+    // The state read above can be stale: a goal registered at the same time may have just
+    // finished the match. Undoing after that would leave a FINISHED match with a score that no
+    // longer matches why it ended, so the check is repeated inside the transaction.
+    const current = await tx.match.findUnique({ where: { id: matchId }, select: { status: true } });
+    if (!current || current.status === "FINISHED") {
+      throw makeError("A partida já foi encerrada.", 409, "MATCH_FINISHED");
+    }
+
     // Find the most recent undone-at-null event
     const lastEvent = await tx.matchEvent.findFirst({
       where: { matchId, undoneAt: null },
@@ -633,6 +735,7 @@ export async function undoLastGoal(userId: string, matchId: string): Promise<Mat
     if (!lastEvent) {
       throw makeError("Nenhum gol para desfazer.", 404, "NO_EVENTS");
     }
+    undoneEventId = lastEvent.id;
 
     await tx.matchEvent.update({
       where: { id: lastEvent.id },
@@ -655,12 +758,15 @@ export async function undoLastGoal(userId: string, matchId: string): Promise<Mat
       where: { id: matchId },
       data: { scoreA: newScoreA, scoreB: newScoreB },
     });
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 
   const result = toMatchForOrg(updated as PrismaMatch);
 
   try {
-    getIo().to(`room:${match.roomId}`).emit("match:goal-undone", matchState(result));
+    getIo().to(`room:${match.roomId}`).emit("match:goal-undone", {
+      ...matchState(result),
+      event: { id: undoneEventId },
+    });
   } catch { /* socket not initialized in tests */ }
 
   return result;
@@ -708,6 +814,8 @@ export async function endMatch(userId: string, matchId: string): Promise<MatchFo
     endMatchRotation = await saveRotation(matchId, match.roomId, winnerTeamId, tx);
 
     return finishedMatch;
+  }).catch((err: unknown) => {
+    throw asAlreadyFinished(err);
   });
 
   const result = toMatchForOrg(updated as PrismaMatch);
@@ -744,6 +852,21 @@ export async function getMatch(userId: string, matchId: string): Promise<MatchFo
     select: { id: true },
   });
   if (!member) throw makeError("Partida não encontrada.", 404, "NOT_FOUND");
+
+  // Reading a match whose time already ran out closes it first, so clients never see a LIVE
+  // match past its limit (the timer is only a best-effort trigger).
+  if (await expireIfOvertime(match)) {
+    const closed = await prisma.match.findUnique({
+      where: { id: matchId },
+      select: {
+        id: true, roomId: true, number: true, teamAId: true, teamBId: true,
+        teamAPlayerIds: true, teamBPlayerIds: true, limitSeconds: true,
+        status: true, startedAt: true, elapsedSeconds: true,
+        scoreA: true, scoreB: true, winnerTeamId: true, endReason: true, endedAt: true,
+      },
+    });
+    if (closed) return toMatchForOrg(closed as PrismaMatch);
+  }
 
   return toMatchForOrg(match as PrismaMatch);
 }
@@ -820,7 +943,13 @@ export async function _expireMatch(matchId: string): Promise<void> {
     expireRotation = await saveRotation(matchId, match.roomId, winnerTeamId, tx);
 
     return finishedMatch;
+  }).catch((err: unknown) => {
+    // The organizer ended the match at the same instant the timer fired: it is already over.
+    if (asAlreadyFinished(err) !== err) return null;
+    throw err;
   });
+
+  if (!updated) return;
 
   const result = toMatchForOrg(updated as PrismaMatch);
 

@@ -6,11 +6,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
-    roomMember: { findFirst: vi.fn(), findMany: vi.fn() },
-    room: { findUnique: vi.fn(), update: vi.fn() },
+    roomMember: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    memberAuditLog: { createMany: vi.fn() },
+    room: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     playerWeight: { findMany: vi.fn() },
     draw: { create: vi.fn(), findFirst: vi.fn() },
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
   };
   return { prismaMock };
 });
@@ -261,8 +263,10 @@ describe("startRoom — R17 (mocked DB)", () => {
     prismaMock.roomMember.findMany.mockResolvedValue(makeLineMembers(8));
     prismaMock.playerWeight.findMany.mockResolvedValue([]);
 
-    const fakeUpdatedRoom = { ...FAKE_ROOM, status: "DRAWN", startedAt: new Date() };
-    prismaMock.$transaction.mockResolvedValue([FAKE_DRAW, fakeUpdatedRoom]);
+    // interactive transaction: conditional OPEN/LOCKED -> DRAWN, then the draw is created
+    prismaMock.room.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
 
     const result = await startRoom("user-org", "room-1");
 
@@ -346,7 +350,8 @@ describe("drawTeams — R19 (mocked DB)", () => {
     prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "DRAWN" });
     prismaMock.roomMember.findMany.mockResolvedValue(makeLineMembers(8));
     prismaMock.playerWeight.findMany.mockResolvedValue([]);
-    prismaMock.$transaction.mockResolvedValue([FAKE_DRAW]);
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
 
     const result = await drawTeams("user-org", "room-1");
 
@@ -363,7 +368,8 @@ describe("drawTeams — R19 (mocked DB)", () => {
     prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "DRAWN" });
     prismaMock.roomMember.findMany.mockResolvedValue(makeLineMembers(8));
     prismaMock.playerWeight.findMany.mockResolvedValue([]);
-    prismaMock.$transaction.mockResolvedValue([FAKE_DRAW]);
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
 
     const result = await drawTeams("co-org-user", "room-1");
 
@@ -376,6 +382,116 @@ describe("drawTeams — R19 (mocked DB)", () => {
     await expect(drawTeams("random-user", "room-1")).rejects.toMatchObject({
       code: "NOT_ORGANIZER",
       status: 403,
+    });
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Corridas: iniciar sala duas vezes / sortear depois que a partida começou
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("draw races", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.roomMember.findMany.mockResolvedValue(makeLineMembers(8));
+    prismaMock.playerWeight.findMany.mockResolvedValue([]);
+    prismaMock.$transaction.mockImplementation(
+      async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock),
+    );
+  });
+
+  it("startRoom: the loser of two simultaneous starts is refused (409) and creates no second draw", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM);
+    prismaMock.room.updateMany.mockResolvedValue({ count: 0 }); // somebody already moved it to DRAWN
+
+    await expect(startRoom("user-org", "room-1")).rejects.toMatchObject({ code: "ROOM_STARTED", status: 409 });
+    expect(prismaMock.draw.create).not.toHaveBeenCalled();
+  });
+
+  it("startRoom: only moves rooms that are still OPEN/LOCKED", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM);
+    prismaMock.room.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+
+    await startRoom("user-org", "room-1");
+
+    expect(prismaMock.room.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "room-1", status: { in: ["OPEN", "LOCKED"] } } }),
+    );
+  });
+
+  it("drawTeams: refuses (423) when the first match started between the read and the write", async () => {
+    prismaMock.room.findUnique
+      .mockResolvedValueOnce({ ...FAKE_ROOM, status: "DRAWN" }) // initial read
+      .mockResolvedValueOnce({ status: "LIVE" }); // re-check under the room lock
+
+    await expect(drawTeams("user-org", "room-1")).rejects.toMatchObject({ code: "DRAW_LOCKED", status: 423 });
+    expect(prismaMock.draw.create).not.toHaveBeenCalled();
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Lista de presença: validada antes e gravada junto com o sorteio
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("startRoom — presence list (absentMemberIds)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM);
+    prismaMock.playerWeight.findMany.mockResolvedValue([]);
+    prismaMock.$transaction.mockImplementation(
+      async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock),
+    );
+  });
+
+  it("refuses the organizer as absent and writes nothing", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce([{ id: "m-org", role: "ORGANIZER", status: "CONFIRMED" }]);
+
+    await expect(startRoom("user-org", "room-1", ["m-org"])).rejects.toMatchObject({
+      code: "INVALID_ABSENT",
+      status: 400,
+    });
+    expect(prismaMock.roomMember.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses ids that are not members of this room", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce([]); // none of the ids belong to the room
+
+    await expect(startRoom("user-org", "room-1", ["alien"])).rejects.toMatchObject({ code: "INVALID_ABSENT" });
+  });
+
+  it("refuses members that are not confirmed", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce([{ id: "m-1", role: "PLAYER", status: "PENDING" }]);
+
+    await expect(startRoom("user-org", "room-1", ["m-1"])).rejects.toMatchObject({ code: "INVALID_ABSENT" });
+  });
+
+  it("NOT_ENOUGH_PLAYERS leaves everybody untouched (nothing is marked NO_SHOW)", async () => {
+    prismaMock.roomMember.findMany
+      .mockResolvedValueOnce([{ id: "m-1", role: "PLAYER", status: "CONFIRMED" }]) // validation
+      .mockResolvedValueOnce(makeLineMembers(3)); // too few after excluding the absent
+
+    await expect(startRoom("user-org", "room-1", ["m-1"])).rejects.toMatchObject({ code: "NOT_ENOUGH_PLAYERS" });
+    expect(prismaMock.roomMember.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("on success the absent are marked inside the same transaction as the draw", async () => {
+    prismaMock.roomMember.findMany
+      .mockResolvedValueOnce([{ id: "m-1", role: "PLAYER", status: "CONFIRMED" }])
+      .mockResolvedValueOnce(makeLineMembers(8));
+    prismaMock.room.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+    prismaMock.roomMember.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.memberAuditLog.createMany.mockResolvedValue({ count: 1 });
+
+    await startRoom("user-org", "room-1", ["m-1", "m-1"]); // duplicates are collapsed
+
+    expect(prismaMock.roomMember.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["m-1"] }, roomId: "room-1", status: "CONFIRMED" },
+      data: { status: "NO_SHOW" },
     });
   });
 });

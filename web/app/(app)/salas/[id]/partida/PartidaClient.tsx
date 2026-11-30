@@ -37,6 +37,16 @@ interface MatchEventPayload {
   scoreB: number;
   winnerTeamId?: string | null;
   endReason?: string | null;
+  // Present on match:goal / match:ended after a goal: the play itself, so the screen does not
+  // have to guess the team from the score nor lose who scored.
+  event?: {
+    id: string;
+    type: "GOAL" | "OWN_GOAL";
+    teamId: string;
+    scorerId: string | null;
+    assistId: string | null;
+    atSecond: number;
+  } | null;
 }
 
 // `elapsedSeconds` only holds the time accumulated up to the last pause; a running match also
@@ -117,6 +127,10 @@ export function PartidaClient({ id }: PartidaClientProps) {
   const sessionRef = useRef(session);
   useEffect(() => { sessionRef.current = session; }, [session]);
 
+  // Same for the room, to turn the scorer/assist ids of a goal event into names
+  const roomRef = useRef(room);
+  useEffect(() => { roomRef.current = room; }, [room]);
+
   // Force fresh session on every mount — bypasses dedupingInterval after back-navigation
   useEffect(() => {
     void mutateSession();
@@ -191,11 +205,27 @@ export function PartidaClient({ id }: PartidaClientProps) {
       if (currentSession) {
         const teamA = currentSession.teams.find((t) => t.id === currentSession.currentMatch?.teamAId);
         const teamB = currentSession.teams.find((t) => t.id === currentSession.currentMatch?.teamBId);
-        if (data.scoreA > prev.scoreA && teamA) {
+        if (data.event) {
+          // authoritative: the server says which team the point went to
+          scoringTeamName = currentSession.teams.find((t) => t.id === data.event?.teamId)?.name ?? "";
+        } else if (data.scoreA > prev.scoreA && teamA) {
           scoringTeamName = teamA.name;
         } else if (data.scoreB > prev.scoreB && teamB) {
           scoringTeamName = teamB.name;
         }
+      }
+
+      // "Fulano" / "Fulano · assist. Ciclano" / "Gol contra de Fulano"
+      const nameOf = (uid: string | null | undefined): string =>
+        (uid && roomRef.current?.members.find((m) => m.userId === uid)?.user.name) || "";
+      let playSubtitle = "";
+      if (data.event) {
+        const scorer = nameOf(data.event.scorerId);
+        const assist = nameOf(data.event.assistId);
+        playSubtitle =
+          data.event.type === "OWN_GOAL"
+            ? scorer ? `Gol contra de ${scorer}` : "Gol contra"
+            : [scorer, assist ? `assist. ${assist}` : ""].filter(Boolean).join(" · ");
       }
 
       // Update prev ref immediately so next event compares from new baseline
@@ -206,7 +236,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
         id: Date.now().toString(),
         atSecond: playedAt(data),
         title: scoringTeamName ? `Gol · ${scoringTeamName}` : "Gol",
-        subtitle: "",
+        subtitle: playSubtitle,
       });
     }
 

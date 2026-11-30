@@ -131,7 +131,9 @@ const loginRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
   keyGenerator: (req) => {
-    const email = (req.body?.email ?? "").toLowerCase().trim();
+    // body.email is attacker-controlled: an array/object here used to crash the limiter (500)
+    const rawEmail: unknown = req.body?.email;
+    const email = typeof rawEmail === "string" ? rawEmail.toLowerCase().trim() : "";
     const ip = req.ip ?? "unknown";
     return `${ip}:${email}`;
   },
@@ -167,7 +169,19 @@ const router: IRouter = Router();
 
 // ── Email + password routes ──────────────────────────────────────────────────
 
-router.post("/auth/register", (req, res, next) => {
+// Registration answers "e-mail already in use" (409), which lets a script probe which e-mails
+// have an account. Hiding it is not possible while sign-up logs straight in (no e-mail
+// confirmation step), so the probing speed is capped instead. The limit is per IP and sized so a
+// whole team signing up from the same Wi-Fi does not hit it.
+const registerRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { code: "RATE_LIMITED", message: "Muitas tentativas. Aguarde e tente novamente." } },
+});
+
+router.post("/auth/register", registerRateLimiter, (req, res, next) => {
   handleRegister(req, res).catch(next);
 });
 
@@ -265,7 +279,7 @@ router.get("/auth/exchange", (req, res) => {
         return;
       }
       const accessToken = signAccess(userId, user.sessionVersion);
-      const refreshToken = signRefresh(userId);
+      const refreshToken = signRefresh(userId, user.sessionVersion);
       res.json({ accessToken, refreshToken, isNew });
     })
     .catch(() => {

@@ -43,6 +43,15 @@ function makeError(message: string, status: number, code: string): Error & { sta
   return error;
 }
 
+/** Tells everyone following the room that its data changed (call after the write committed). */
+function emitRoomUpdated(roomId: string, status: string): void {
+  try {
+    getIo().to(`room:${roomId}`).emit("room:updated", { roomId, status });
+  } catch {
+    /* socket not initialised (tests) */
+  }
+}
+
 function assertFutureDate(startsAt: string): void {
   if (new Date(startsAt) <= new Date()) {
     throw makeError("A data da partida deve ser no futuro.", 400, "INVALID_DATE");
@@ -352,6 +361,9 @@ export async function updateRoom(
     }
   }
 
+  // Title, place, date, slots or rules changed: every screen of the room should refetch.
+  emitRoomUpdated(roomId, updated.status);
+
   return updated;
 }
 
@@ -361,7 +373,9 @@ export async function lockRoom(userId: string, roomId: string): Promise<Room> {
   if (!room) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
   if (room.status !== "OPEN") throw makeError("Só é possível travar uma sala aberta.", 400, "ROOM_NOT_OPEN");
 
-  return prisma.room.update({ where: { id: roomId }, data: { status: "LOCKED" } });
+  const locked = await prisma.room.update({ where: { id: roomId }, data: { status: "LOCKED" } });
+  emitRoomUpdated(roomId, locked.status);
+  return locked;
 }
 
 export async function unlockRoom(userId: string, roomId: string): Promise<Room> {
@@ -370,7 +384,9 @@ export async function unlockRoom(userId: string, roomId: string): Promise<Room> 
   if (!room) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
   if (room.status !== "LOCKED") throw makeError("A sala não está travada.", 400, "ROOM_NOT_LOCKED");
 
-  return prisma.room.update({ where: { id: roomId }, data: { status: "OPEN" } });
+  const unlocked = await prisma.room.update({ where: { id: roomId }, data: { status: "OPEN" } });
+  emitRoomUpdated(roomId, unlocked.status);
+  return unlocked;
 }
 
 export async function cancelRoom(userId: string, roomId: string): Promise<Room> {

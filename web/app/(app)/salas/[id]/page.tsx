@@ -129,7 +129,8 @@ export default function SalaPage() {
   async function handleLeave() {
     if (!myMember) return;
     try {
-      await apiFetch(`/rooms/${id}/members/${myMember.id}`, { method: "DELETE" });
+      // The API route for leaving is DELETE /rooms/:id/join (there is no /members/:id DELETE).
+      await apiFetch(`/rooms/${id}/join`, { method: "DELETE" });
       await mutate();
       router.push("/inicio");
     } catch (e: unknown) {
