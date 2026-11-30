@@ -281,6 +281,18 @@ model MemberAuditLog {
   @@index([roomId, memberId])
 }
 
+// What a Futix administrator did (kept even if the community is later deleted)
+model AdminAuditLog {
+  id            String   @id @default(cuid())
+  adminId       String
+  action        String
+  communityId   String?
+  communityName String?
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+}
+
 model AuthIdentity {
   id         String       @id @default(cuid())
   userId     String
