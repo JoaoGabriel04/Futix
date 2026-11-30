@@ -285,14 +285,18 @@ model MemberAuditLog {
 
 // What a Futix administrator did (kept even if the community is later deleted)
 model AdminAuditLog {
-  id            String   @id @default(cuid())
-  adminId       String
-  action        String
-  communityId   String?
-  communityName String?
-  createdAt     DateTime @default(now())
+  id          String   @id @default(cuid())
+  adminId     String
+  action      String
+  // What the action was done to: COMMUNITY today; USER, ROOM... when those actions arrive
+  targetType  String   @default("COMMUNITY")
+  targetId    String?
+  targetLabel String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
 
   @@index([createdAt])
+  @@index([targetType, targetId])
 }
 
 model AuthIdentity {

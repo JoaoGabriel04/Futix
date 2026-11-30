@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
-    community: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-    adminAuditLog: { create: vi.fn(), findMany: vi.fn() },
+    community: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
+    adminAuditLog: { create: vi.fn(), findMany: vi.fn(), count: vi.fn() },
     user: { findMany: vi.fn() },
     $transaction: vi.fn(),
   };
@@ -30,7 +30,7 @@ describe("setCommunityVerified", () => {
     });
     expect(prismaMock.community.update.mock.calls[0]![0].data.verifiedAt).toBeInstanceOf(Date);
     expect(prismaMock.adminAuditLog.create.mock.calls[0]![0].data).toMatchObject({
-      adminId: "adm", action: "VERIFY_COMMUNITY", communityId: "c1", communityName: "Fut da Igreja",
+      adminId: "adm", action: "VERIFY_COMMUNITY", targetType: "COMMUNITY", targetId: "c1", targetLabel: "Fut da Igreja",
     });
   });
 
@@ -57,7 +57,8 @@ describe("setCommunityVerified", () => {
 describe("listAdminCommunities", () => {
   it("searches name or slug, case-insensitive, and is capped", async () => {
     prismaMock.community.findMany.mockResolvedValue([]);
-    await listAdminCommunities("  Igreja ");
+    prismaMock.community.count.mockResolvedValue(0);
+    await listAdminCommunities({ q: "  Igreja ", page: 1, pageSize: 50 });
     const arg = prismaMock.community.findMany.mock.calls[0]![0];
     expect(arg.where.OR).toEqual([
       { name: { contains: "Igreja", mode: "insensitive" } },
@@ -68,7 +69,8 @@ describe("listAdminCommunities", () => {
 
   it("no search term means no filter", async () => {
     prismaMock.community.findMany.mockResolvedValue([]);
-    await listAdminCommunities(undefined);
+    prismaMock.community.count.mockResolvedValue(0);
+    await listAdminCommunities({ page: 1, pageSize: 50 });
     expect(prismaMock.community.findMany.mock.calls[0]![0].where).toEqual({});
   });
 });
@@ -76,11 +78,13 @@ describe("listAdminCommunities", () => {
 describe("listAuditLog", () => {
   it("returns the latest 50 actions, newest first, with the admin's name", async () => {
     prismaMock.adminAuditLog.findMany.mockResolvedValue([
-      { id: "a1", adminId: "adm", action: "VERIFY_COMMUNITY", communityId: "c1", communityName: "X", createdAt: new Date() },
+      { id: "a1", adminId: "adm", action: "VERIFY_COMMUNITY", targetType: "COMMUNITY", targetId: "c1", targetLabel: "X", metadata: null, createdAt: new Date() },
     ]);
     prismaMock.user.findMany.mockResolvedValue([{ id: "adm", name: "Admin" }]);
-    const rows = await listAuditLog();
-    expect(prismaMock.adminAuditLog.findMany.mock.calls[0]![0]).toMatchObject({ orderBy: { createdAt: "desc" }, take: 50 });
-    expect(rows[0]).toMatchObject({ adminName: "Admin", action: "VERIFY_COMMUNITY" });
+    prismaMock.adminAuditLog.count.mockResolvedValue(1);
+    const page = await listAuditLog({ page: 1, pageSize: 50 });
+    expect(prismaMock.adminAuditLog.findMany.mock.calls[0]![0]).toMatchObject({ orderBy: { createdAt: "desc" }, take: 50, skip: 0 });
+    expect(page.total).toBe(1);
+    expect(page.items[0]).toMatchObject({ adminName: "Admin", action: "VERIFY_COMMUNITY", targetType: "COMMUNITY", targetLabel: "X" });
   });
 });

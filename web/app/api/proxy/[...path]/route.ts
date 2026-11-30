@@ -15,6 +15,11 @@ async function proxy(request: NextRequest, pathSegments: string[]): Promise<Next
   if (ct) headers.set("content-type", ct);
   if (origin) headers.set("origin", origin);
   if (accessToken) headers.set("cookie", `access_token=${accessToken}`);
+  // Device hints for the API (the admin panel is computer-only); the API only ever sees this server's own agent otherwise
+  const ua = request.headers.get("user-agent");
+  if (ua) headers.set("x-client-user-agent", ua);
+  const mobileHint = request.headers.get("sec-ch-ua-mobile");
+  if (mobileHint) headers.set("x-client-mobile", mobileHint);
   // Forward the real client IP so the API rate-limits per user, not per web server.
   for (const [name, value] of Object.entries(forwardedForHeader(request))) {
     headers.set(name, value);
