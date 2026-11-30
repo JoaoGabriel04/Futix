@@ -1,11 +1,11 @@
 "use client";
 
-import { Calendar, Home, Shield, User } from "lucide-react";
+import { Calendar, Home, Shield, User, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-type NavItem = "inicio" | "partidas" | "gestao" | "perfil";
+type NavItem = "inicio" | "partidas" | "comunidades" | "gestao" | "perfil";
 
 interface NavEntry {
   key: NavItem;
@@ -17,6 +17,7 @@ interface NavEntry {
 const entries: NavEntry[] = [
   { key: "inicio", label: "Início", Icon: Home, href: "/inicio" },
   { key: "partidas", label: "Partidas", Icon: Calendar, href: "/partidas" },
+  { key: "comunidades", label: "Comunidades", Icon: Users, href: "/comunidades" },
   { key: "gestao", label: "Gestão", Icon: Shield, href: "/gestao" },
   { key: "perfil", label: "Perfil", Icon: User, href: "/perfil" },
 ];
