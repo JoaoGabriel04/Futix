@@ -6,6 +6,9 @@ const envSchema = z
     PORT: z.coerce.number().default(4000),
     DATABASE_URL: z.string().min(1),
     JWT_SECRET: z.string().min(32),
+    // Shared secret between the web app and the API. When set, rate limits trust the client address
+    // the web app forwards (x-client-ip) and nothing a caller can forge (see lib/clientIp.ts).
+    WEB_PROXY_SECRET: z.string().min(16).optional(),
     // How many reverse proxies sit in front of the API (Express "trust proxy" hop count).
     // Production runs Vercel (web, forwards the real client IP) -> Render (adds its own hop),
     // so the real client is 2 hops from the app. Local development has 1.

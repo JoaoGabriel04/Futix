@@ -5,6 +5,7 @@ import helmet from "helmet";
 import passport from "passport";
 import { env } from "./env.js";
 import { errorHandler, notFoundHandler } from "./middlewares/error.js";
+import { rejectForeignOrigin } from "./middlewares/sameOrigin.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { membersRouter } from "./modules/members/members.routes.js";
@@ -28,6 +29,8 @@ export function createApp(): Express {
       credentials: true,
     }),
   );
+  // CSRF: refuse state-changing requests that come from another origin (see sameOrigin.ts)
+  app.use(rejectForeignOrigin);
   app.use(express.json());
   app.use(cookieParser());
   app.use(passport.initialize());

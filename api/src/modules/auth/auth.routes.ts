@@ -1,5 +1,6 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import rateLimit from "express-rate-limit";
+import { clientIp } from "../../lib/clientIp.js";
 import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import DiscordStrategy from "passport-discord";
@@ -118,6 +119,7 @@ passport.use(
 // by the client on token expiry, so rate-limiting it would break normal usage.
 
 const oauthInitLimiter = rateLimit({
+  keyGenerator: (req) => clientIp(req),
   windowMs: 15 * 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -134,7 +136,7 @@ const loginRateLimiter = rateLimit({
     // body.email is attacker-controlled: an array/object here used to crash the limiter (500)
     const rawEmail: unknown = req.body?.email;
     const email = typeof rawEmail === "string" ? rawEmail.toLowerCase().trim() : "";
-    const ip = req.ip ?? "unknown";
+    const ip = clientIp(req);
     return `${ip}:${email}`;
   },
   handler: (_req, res) => {
@@ -174,6 +176,7 @@ const router: IRouter = Router();
 // confirmation step), so the probing speed is capped instead. The limit is per IP and sized so a
 // whole team signing up from the same Wi-Fi does not hit it.
 const registerRateLimiter = rateLimit({
+  keyGenerator: (req) => clientIp(req),
   windowMs: 15 * 60 * 1000,
   max: 30,
   standardHeaders: true,
@@ -300,6 +303,10 @@ router.get("/auth/socket-token", requireAuth, (req, res) => {
 });
 
 router.post("/auth/refresh", handleRefresh);
-router.post("/auth/logout", requireAuth, handleLogout);
+// No requireAuth: an expired access token must not stop someone from logging out (the
+// handler identifies the user by the access OR refresh cookie and revokes the session).
+router.post("/auth/logout", (req, res, next) => {
+  handleLogout(req, res).catch(next);
+});
 
 export { router as authRouter };

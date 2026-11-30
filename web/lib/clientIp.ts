@@ -25,8 +25,23 @@ export function getClientIp(request: NextRequest): string | null {
   return null;
 }
 
-/** Header fragment to spread into the `fetch` headers of a route handler. */
+/**
+ * Header fragment to spread into the `fetch` headers of a route handler.
+ *
+ * `x-forwarded-for` is kept for the API's `trust proxy` fallback (local development). When
+ * WEB_PROXY_SECRET is set (production), the real address also travels in `x-client-ip` next to the
+ * shared secret: that pair is the only thing the API trusts for its rate limits, so a caller who
+ * reaches the API directly cannot forge an address (see api/src/lib/clientIp.ts).
+ */
 export function forwardedForHeader(request: NextRequest): Record<string, string> {
   const ip = getClientIp(request);
-  return ip ? { "x-forwarded-for": ip } : {};
+  if (!ip) return {};
+
+  const headers: Record<string, string> = { "x-forwarded-for": ip };
+  const secret = process.env.WEB_PROXY_SECRET;
+  if (secret) {
+    headers["x-client-ip"] = ip;
+    headers["x-web-proxy-secret"] = secret;
+  }
+  return headers;
 }

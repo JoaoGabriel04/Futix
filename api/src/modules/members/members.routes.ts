@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import rateLimit from "express-rate-limit";
+import { clientIp } from "../../lib/clientIp.js";
 import { requireAuth } from "../../middlewares/auth.js";
 import { requireOrganizerRole } from "../../middlewares/roomRole.js";
 import {
@@ -16,6 +17,7 @@ import {
 } from "./members.controller.js";
 
 const joinLimiter = rateLimit({
+  keyGenerator: (req) => clientIp(req),
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 10,
   standardHeaders: true,

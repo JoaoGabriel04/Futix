@@ -89,6 +89,33 @@ export function handleRefresh(req: Request, res: Response): void {
     });
 }
 
-export function handleLogout(_req: Request, res: Response): void {
+// userId of a still-valid session token of the given type, or null (never throws).
+function sessionUserId(token: unknown, type: "access" | "refresh"): string | null {
+  if (typeof token !== "string" || token.length === 0) return null;
+  try {
+    return verifyToken(token, type).userId;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Logout revokes the session on the SERVER: bumping the user's sessionVersion invalidates every
+ * access and refresh token issued so far (they all carry the old version). Cleaning the cookies
+ * alone left a stolen refresh token valid for 30 days. The user is identified by the access
+ * token or, when that already expired, by the refresh token; with neither there is nothing to
+ * revoke and the call still succeeds (logging out twice is harmless).
+ */
+export async function handleLogout(req: Request, res: Response): Promise<void> {
+  const userId =
+    sessionUserId(req.cookies["access_token"], "access") ??
+    sessionUserId(req.cookies["refresh_token"], "refresh");
+
+  if (userId) {
+    await prisma.user
+      .update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } })
+      .catch(() => undefined); // user gone: nothing left to revoke
+  }
+
   res.status(204).end();
 }
