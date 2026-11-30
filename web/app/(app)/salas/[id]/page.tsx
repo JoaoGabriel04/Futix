@@ -19,6 +19,7 @@ import { useDraw } from "../../../../hooks/useDraw";
 import { useRoomSession } from "../../../../hooks/useRoomSession";
 import { apiFetch } from "../../../../lib/api";
 import { formatRoomDateTime } from "../../../../lib/format";
+import { copyToClipboard, nativeShare, whatsappLink } from "../../../../lib/share";
 
 type BadgeStatus = "Confirmado" | "Pendente" | "Espera" | "Recusado" | "Organizador";
 
@@ -70,6 +71,10 @@ export default function SalaPage() {
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [inviteLoading, setInviteLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [showLeave, setShowLeave] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   if (isLoading) return <SalaLoading />;
   if (error) return <ErrorState onRetry={() => mutate()} />;
@@ -97,11 +102,30 @@ export default function SalaPage() {
     myMember?.role === "ORGANIZER" || myMember?.role === "CO_ORGANIZER";
   const isVisitor = myMember === null && room.status === "OPEN";
 
+  // The organizer cannot leave (the API refuses it), and only people who still hold a place or a
+  // request can: confirmed, waiting or pending. (This used to compare the member *status* with
+  // "ORGANIZER", which is never true, so the organizer saw a leave button that always failed.)
   const canLeaveRoom =
-    myMember &&
-    myMember.status !== "ORGANIZER" &&
-    myMember.status !== "LEFT" &&
+    myMember !== null &&
+    myMember.role !== "ORGANIZER" &&
+    (myMember.status === "CONFIRMED" ||
+      myMember.status === "WAITLIST" ||
+      myMember.status === "PENDING") &&
     (room.status === "OPEN" || room.status === "LOCKED");
+
+  // What leaving means for this person, shown in the confirmation
+  const leaveConsequence =
+    myMember?.status === "PENDING"
+      ? "Seu pedido para entrar nesta sala será cancelado."
+      : myMember?.status === "WAITLIST"
+        ? "Você sai da lista de espera e perde a sua posição na fila."
+        : `Você libera a sua vaga${room.autoPromote ? " e o próximo da lista de espera é chamado automaticamente" : ""}. Para voltar, vai precisar pedir entrada de novo.`;
+
+  const sharePayload = {
+    title: room.title,
+    text: `${room.title} · ${dataHora} · ${room.location}. Bora jogar? Peça para entrar na sala:`,
+    url: typeof window !== "undefined" ? `${window.location.origin}/salas/${id}` : `/salas/${id}`,
+  };
 
   const memberBadge: BadgeStatus | null = myMember
     ? memberStatusToBadge(myMember)
@@ -127,15 +151,35 @@ export default function SalaPage() {
   const totalConfirmed = room.confirmedLine + room.confirmedGoalkeepers;
 
   async function handleLeave() {
-    if (!myMember) return;
+    if (!myMember || leaving) return;
+    setLeaving(true);
     try {
       // The API route for leaving is DELETE /rooms/:id/join (there is no /members/:id DELETE).
       await apiFetch(`/rooms/${id}/join`, { method: "DELETE" });
+      setShowLeave(false);
       await mutate();
+      toast.success("Você saiu da sala.");
       router.push("/inicio");
     } catch (e: unknown) {
       toast.error((e as { message?: string }).message ?? "Erro ao sair da sala.");
+      setLeaving(false);
     }
+  }
+
+  async function handleShare() {
+    const result = await nativeShare(sharePayload);
+    // "cancelled": the user closed the system dialog on purpose, nothing else to show
+    if (result === "unavailable") setShowShare(true);
+  }
+
+  async function handleCopyShare() {
+    const ok = await copyToClipboard(sharePayload.url);
+    if (!ok) {
+      toast.error("Não foi possível copiar. Copie o link manualmente.");
+      return;
+    }
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 2000);
   }
 
   async function handleOpenInvite() {
@@ -159,7 +203,12 @@ export default function SalaPage() {
 
   async function handleCopyInvite() {
     if (!inviteLink) return;
-    await navigator.clipboard.writeText(inviteLink);
+    // navigator.clipboard throws outside secure contexts or when denied: never leave that unhandled
+    const ok = await copyToClipboard(inviteLink);
+    if (!ok) {
+      toast.error("Não foi possível copiar. Copie o link manualmente.");
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
@@ -170,11 +219,11 @@ export default function SalaPage() {
       <div className="flex-1 overflow-y-auto p-[var(--space-lg)] lg:p-[var(--space-3xl)] flex flex-col gap-[var(--space-lg)]">
 
         {/* Header: ← Sala share */}
-        <div className="flex items-center gap-[var(--space-md)]">
+        <div className="flex items-center gap-[var(--space-xs)]">
           <button
             type="button"
             onClick={() => router.back()}
-            className="text-text-secondary hover:text-text-primary transition-colors"
+            className="-ml-2 inline-flex h-10 w-10 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-raised hover:text-text-primary"
             aria-label="Voltar"
           >
             <ArrowLeft size={20} />
@@ -182,8 +231,10 @@ export default function SalaPage() {
           <span className="text-heading-h3 text-text-primary flex-1">Sala</span>
           <button
             type="button"
-            aria-label="Compartilhar"
-            className="text-text-secondary hover:text-text-primary transition-colors"
+            aria-label="Compartilhar sala"
+            title="Compartilhar sala"
+            onClick={handleShare}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-raised hover:text-text-primary"
           >
             <Share2 size={20} />
           </button>
@@ -191,10 +242,11 @@ export default function SalaPage() {
             <button
               type="button"
               aria-label="Sair da sala"
-              className="text-text-secondary hover:text-text-primary transition-colors ml-2"
-              onClick={handleLeave}
+              title="Sair da sala"
+              onClick={() => setShowLeave(true)}
+              className="-mr-2 inline-flex h-10 w-10 items-center justify-center rounded-md text-status-danger transition-colors hover:bg-status-danger-subtle"
             >
-              <LogOut size={16} className="text-red-500" />
+              <LogOut size={20} />
             </button>
           )}
         </div>
@@ -462,6 +514,75 @@ export default function SalaPage() {
         >
           Cancelar
         </button>
+      </BottomSheet>
+
+      {/* Share the room: shown where the device has no native share sheet (desktop) */}
+      <BottomSheet open={showShare} onClose={() => setShowShare(false)}>
+        <p className="text-heading-h2 text-text-primary">Compartilhar sala</p>
+        <p className="text-caption-regular text-text-secondary">
+          {room.title} · {dataHora}
+        </p>
+        <div className="bg-bg-raised border border-border-default rounded-[var(--radius-md)] px-[var(--space-lg)] py-[var(--space-md)] flex items-center justify-between gap-[var(--space-md)]">
+          <span className="text-caption-regular text-text-primary truncate flex-1">
+            {sharePayload.url}
+          </span>
+          <button
+            type="button"
+            onClick={handleCopyShare}
+            aria-label="Copiar link da sala"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:text-text-primary"
+          >
+            {shareCopied ? <Check size={18} /> : <Copy size={18} />}
+          </button>
+        </div>
+        <p className="text-caption-regular text-text-muted">
+          Quem abrir o link vê a sala e pode pedir para entrar. A entrada continua sujeita à
+          aprovação do organizador.
+        </p>
+        <Button variant="Primary" size="Large" className="w-full" onClick={handleCopyShare}>
+          {shareCopied ? "Link copiado!" : "Copiar link"}
+        </Button>
+        <a
+          href={whatsappLink(sharePayload)}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setShowShare(false)}
+          className="inline-flex h-[52px] w-full items-center justify-center rounded-md border border-border-default bg-bg-raised text-body-strong font-semibold text-text-primary transition active:scale-[.98]"
+        >
+          Enviar no WhatsApp
+        </a>
+        <button
+          type="button"
+          className="w-full text-body-strong text-text-secondary py-[var(--space-sm)]"
+          onClick={() => setShowShare(false)}
+        >
+          Fechar
+        </button>
+      </BottomSheet>
+
+      {/* Confirmation before leaving: leaving gives up the place, so it is never one tap */}
+      <BottomSheet open={showLeave} onClose={() => (leaving ? undefined : setShowLeave(false))}>
+        <p className="text-heading-h2 text-text-primary">Sair da sala?</p>
+        <p className="text-body-regular text-text-secondary">{room.title}</p>
+        <p className="text-body-regular text-text-secondary">{leaveConsequence}</p>
+        <Button
+          variant="Danger"
+          size="Large"
+          className="w-full"
+          onClick={handleLeave}
+          disabled={leaving}
+        >
+          {leaving ? "Saindo..." : "Sair da sala"}
+        </Button>
+        <Button
+          variant="Secondary"
+          size="Large"
+          className="w-full"
+          onClick={() => setShowLeave(false)}
+          disabled={leaving}
+        >
+          Ficar na sala
+        </Button>
       </BottomSheet>
     </div>
   );

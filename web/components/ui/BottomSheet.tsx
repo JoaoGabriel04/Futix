@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface BottomSheetProps {
   open: boolean;
@@ -34,9 +35,13 @@ export function BottomSheet({
     }
   }, [open, mounted]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
-  return (
+  // Rendered straight into <body> (portal). Inside a page it ended up trapped under the bottom
+  // navigation bar: the page wrapper has an entry animation (transform), and an ancestor with a
+  // transform makes `position: fixed` relative to itself instead of the window, and keeps the
+  // sheet in a lower stacking context than the tab bar.
+  return createPortal(
     <div className="fixed inset-0 z-40 flex flex-col items-center justify-end">
       {/* Scrim */}
       <div
@@ -76,6 +81,7 @@ export function BottomSheet({
 
         {footer && <div className="shrink-0">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
