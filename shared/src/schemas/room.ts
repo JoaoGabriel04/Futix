@@ -15,6 +15,10 @@ export const createRoomSchema = z.object({
   goalkeeperSlots: z.number().int().min(0).max(GOALKEEPER_SLOTS_MAX),
   requireApproval: z.boolean().default(true),
   playRole: z.enum(["LINE", "GOALKEEPER"]),
+  // Official room of a community. `communityEntry` only makes sense with `communityId`
+  // (checked in the service, which also checks the creator is staff of that community).
+  communityId: z.string().min(1).optional(),
+  communityEntry: z.enum(["MEMBERS_ONLY", "APPROVAL"]).optional(),
 });
 
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;

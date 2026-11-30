@@ -47,6 +47,30 @@ enum MemberStatus {
   REMOVED
 }
 
+enum CommunityVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum CommunityRole {
+  PRESIDENT
+  COORDINATOR
+  MEMBER
+}
+
+enum CommunityMemberStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  LEFT
+  REMOVED
+}
+
+enum CommunityEntry {
+  MEMBERS_ONLY
+  APPROVAL
+}
+
 enum WeightLevel {
   REGULAR
   GOOD
@@ -76,54 +100,59 @@ enum MatchEventType {
 }
 
 model User {
-  id                String       @id @default(cuid())
-  provider          Provider?
-  providerId        String?
-  email             String?
-  name              String
-  nickname          String?
-  phone             String?
-  preferredPosition String?
-  avatarUrl         String?
-  createdAt         DateTime     @default(now())
-  members           RoomMember[]
-  roomsOwned        Room[]       @relation("Owner")
-  weightsGiven      PlayerWeight[] @relation("WeightOwner")
-  weightsReceived   PlayerWeight[] @relation("WeightPlayer")
-  authIdentities    AuthIdentity[]
-  passwordHash      String?
-  avatarPublicId    String?
-  sessionVersion    Int          @default(0)
+  id                   String            @id @default(cuid())
+  provider             Provider?
+  providerId           String?
+  email                String?
+  name                 String
+  nickname             String?
+  phone                String?
+  preferredPosition    String?
+  avatarUrl            String?
+  createdAt            DateTime          @default(now())
+  members              RoomMember[]
+  roomsOwned           Room[]            @relation("Owner")
+  communityMemberships CommunityMember[]
+  weightsGiven         PlayerWeight[]    @relation("WeightOwner")
+  weightsReceived      PlayerWeight[]    @relation("WeightPlayer")
+  authIdentities       AuthIdentity[]
+  passwordHash         String?
+  avatarPublicId       String?
+  sessionVersion       Int               @default(0)
 
   @@unique([provider, providerId])
   @@index([email])
 }
 
 model Room {
-  id               String       @id @default(cuid())
-  title            String
-  location         String
-  startsAt         DateTime
-  lineSlots        Int
-  teamSize         Int          @default(4)
-  goalkeeperSlots  Int          @default(2)
-  requireApproval  Boolean      @default(true)
-  status           RoomStatus   @default(OPEN)
-  ownerId          String
-  owner            User         @relation("Owner", fields: [ownerId], references: [id])
-  members          RoomMember[]
-  invites          Invite[]
-  draws            Draw[]
-  matches          Match[]
-  auditLogs        MemberAuditLog[]
-  createdAt        DateTime     @default(now())
-  matchMinutes     Int          @default(10)
-  winnerRule       WinnerRule   @default(MAX_2_WINS)
-  maxStarsPerTeam  Int          @default(3)
-  autoPromote      Boolean      @default(true)
-  startedAt        DateTime?
-  finishedAt       DateTime?
+  id              String           @id @default(cuid())
+  title           String
+  location        String
+  startsAt        DateTime
+  lineSlots       Int
+  teamSize        Int              @default(4)
+  goalkeeperSlots Int              @default(2)
+  requireApproval Boolean          @default(true)
+  status          RoomStatus       @default(OPEN)
+  ownerId         String
+  owner           User             @relation("Owner", fields: [ownerId], references: [id])
+  members         RoomMember[]
+  invites         Invite[]
+  draws           Draw[]
+  matches         Match[]
+  auditLogs       MemberAuditLog[]
+  createdAt       DateTime         @default(now())
+  matchMinutes    Int              @default(10)
+  winnerRule      WinnerRule       @default(MAX_2_WINS)
+  maxStarsPerTeam Int              @default(3)
+  autoPromote     Boolean          @default(true)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  communityId     String?
+  community       Community?       @relation(fields: [communityId], references: [id])
+  communityEntry  CommunityEntry?
 
+  @@index([communityId, status, startsAt])
   @@index([ownerId])
   @@index([status, startsAt])
 }
@@ -262,4 +291,35 @@ model AuthIdentity {
 
   @@unique([provider, providerId])
   @@index([userId])
+}
+
+model Community {
+  id          String              @id @default(cuid())
+  name        String
+  slug        String              @unique
+  description String?
+  visibility  CommunityVisibility @default(PUBLIC)
+  verified    Boolean             @default(false)
+  verifiedAt  DateTime?
+  archivedAt  DateTime?
+  createdAt   DateTime            @default(now())
+  members     CommunityMember[]
+  rooms       Room[]
+}
+
+model CommunityMember {
+  id          String                @id @default(cuid())
+  communityId String
+  community   Community             @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                  @relation(fields: [userId], references: [id])
+  role        CommunityRole         @default(MEMBER)
+  status      CommunityMemberStatus @default(PENDING)
+  requestedAt DateTime              @default(now())
+  decidedAt   DateTime?
+  decidedById String?
+
+  @@unique([communityId, userId])
+  @@index([communityId, status])
+  @@index([userId, status])
 }
