@@ -1,0 +1,6 @@
+{
+  // Production build (Render): only the application code. Tests are type-checked by `pnpm typecheck`
+  // and run by vitest, but they must neither break the deploy nor be shipped in dist/.
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/__tests__/**"]
+}

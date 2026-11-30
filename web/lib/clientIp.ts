@@ -38,7 +38,8 @@ export function forwardedForHeader(request: NextRequest): Record<string, string>
   if (!ip) return {};
 
   const headers: Record<string, string> = { "x-forwarded-for": ip };
-  const secret = process.env.WEB_PROXY_SECRET;
+  // trimmed like the API does, so a pasted trailing space/newline cannot make the two differ
+  const secret = process.env.WEB_PROXY_SECRET?.trim();
   if (secret) {
     headers["x-client-ip"] = ip;
     headers["x-web-proxy-secret"] = secret;

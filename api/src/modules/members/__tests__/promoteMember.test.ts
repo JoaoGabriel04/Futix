@@ -38,7 +38,8 @@ async function createMember(
   waitlistPosition?: number,
 ): Promise<RoomMember> {
   return prisma.roomMember.create({
-    data: { userId, roomId, role: "PLAYER", status, playRole, waitlistPosition },
+    // exactOptionalPropertyTypes: an absent position must be null, not `undefined`
+    data: { userId, roomId, role: "PLAYER", status, playRole, waitlistPosition: waitlistPosition ?? null },
   });
 }
 

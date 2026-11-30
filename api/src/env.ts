@@ -8,11 +8,20 @@ const envSchema = z
     JWT_SECRET: z.string().min(32),
     // Shared secret between the web app and the API. When set, rate limits trust the client address
     // the web app forwards (x-client-ip) and nothing a caller can forge (see lib/clientIp.ts).
-    WEB_PROXY_SECRET: z.string().min(16).optional(),
+    // Blank or whitespace-padded values (a variable created empty, a pasted trailing newline) are
+    // normalised: empty means "not set", and the secret is trimmed so it matches the web app's.
+    WEB_PROXY_SECRET: z.preprocess(
+      (v) => (typeof v === "string" ? v.trim() || undefined : v),
+      z.string().min(16, "must be at least 16 characters (use the same value in the web app and the API)").optional(),
+    ),
     // How many reverse proxies sit in front of the API (Express "trust proxy" hop count).
     // Production runs Vercel (web, forwards the real client IP) -> Render (adds its own hop),
     // so the real client is 2 hops from the app. Local development has 1.
-    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
+    // (an empty value must not become 0 through coercion: that would trust no proxy at all)
+    TRUST_PROXY_HOPS: z.preprocess(
+      (v) => (typeof v === "string" ? v.trim() || undefined : v),
+      z.coerce.number().int().min(0).max(5).optional(),
+    ),
     JWT_EXPIRES_IN: z.string().default("15m"),
     REFRESH_EXPIRES_IN: z.string().default("30d"),
     WEB_URL: z.string().url(),
