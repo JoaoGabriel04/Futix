@@ -414,26 +414,49 @@ export async function unlockRoom(userId: string, roomId: string): Promise<Room> 
   return unlocked;
 }
 
-export async function cancelRoom(userId: string, roomId: string): Promise<Room> {
+/**
+ * Cancelling a room DELETES it: nothing is kept as "canceled". Members, requests, invites, draws and
+ * matches go with it (database cascade). Everybody who was in the room, on the waitlist or waiting for
+ * approval is told, so their screens do not hang on a room that no longer exists.
+ */
+export async function cancelRoom(
+  userId: string,
+  roomId: string,
+): Promise<{ id: string; title: string; status: "CANCELED" }> {
   const member = await prisma.roomMember.findFirst({ where: { roomId, userId, role: "ORGANIZER" } });
   if (!member) throw makeError("Apenas o organizador pode cancelar a sala.", 403, "NOT_ORGANIZER");
 
-  const room = await prisma.room.findUnique({ where: { id: roomId } });
-  if (!room) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
-  if (room.status === "LIVE") {
-    throw makeError("Não é possível cancelar uma sala em andamento.", 400, "ROOM_LIVE");
-  }
-  if (room.status === "CANCELED" || room.status === "FINISHED") {
-    throw makeError("Não é possível cancelar uma sala já finalizada ou cancelada.", 400, "INVALID_STATUS");
-  }
+  // Same lock as join/approve/leave: nobody is accepted into the room while it is being deleted
+  const { room, audience } = await roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
 
-  const updated = await prisma.room.update({ where: { id: roomId }, data: { status: "CANCELED" } });
+    const found = await tx.room.findUnique({ where: { id: roomId }, select: { id: true, title: true, status: true } });
+    if (!found) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
+    if (found.status === "LIVE") {
+      throw makeError("Não é possível cancelar uma sala em andamento.", 400, "ROOM_LIVE");
+    }
+    if (found.status === "CANCELED" || found.status === "FINISHED") {
+      throw makeError("Não é possível cancelar uma sala já finalizada ou cancelada.", 400, "INVALID_STATUS");
+    }
+
+    const people = await tx.roomMember.findMany({
+      where: { roomId, status: { in: ["CONFIRMED", "WAITLIST", "PENDING"] } },
+      select: { userId: true },
+    });
+    await tx.room.delete({ where: { id: roomId } });
+    return { room: found, audience: people.map((p) => p.userId) };
+  });
 
   try {
-    getIo().to(`room:${roomId}`).emit("room:updated", { roomId, status: "CANCELED" });
-  } catch {}
+    const io = getIo();
+    const payload = { roomId, title: room.title };
+    io.to(`room:${roomId}`).emit("room:canceled", payload);
+    for (const id of new Set(audience)) io.to(`user:${id}`).emit("room:canceled", payload);
+  } catch {
+    /* socket not initialised (tests) */
+  }
 
-  return updated;
+  return { id: room.id, title: room.title, status: "CANCELED" };
 }
 
 export async function deleteRoom(userId: string, roomId: string): Promise<void> {

@@ -167,7 +167,7 @@ export function AjustesClient({ id }: AjustesClientProps) {
     try {
       await apiFetch(`/rooms/${id}/cancel`, { method: "POST" });
       setShowCancel(false);
-      toast.success("Sala cancelada.");
+      toast.success("Sala cancelada.", { id: "room-canceled" });
       void globalMutate(keys.rooms);
       router.push("/inicio");
     } catch (e) {

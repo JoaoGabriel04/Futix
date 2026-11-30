@@ -382,7 +382,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
     try {
       await apiFetch(`/rooms/${id}/cancel`, { method: "POST" });
       setShowCancel(false);
-      toast.success("Sala cancelada.");
+      toast.success("Sala cancelada.", { id: "room-canceled" });
       void globalMutate(keys.rooms); // the home list must not keep showing it
       router.push("/inicio");
     } catch (e) {

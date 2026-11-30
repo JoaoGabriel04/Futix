@@ -7,7 +7,7 @@ import type { Room } from "@prisma/client";
 
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
-    room: { create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    room: { create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
     roomMember: { findMany: vi.fn(), findFirst: vi.fn() },
     match: { findFirst: vi.fn(), findMany: vi.fn() },
     draw: { findFirst: vi.fn() },
@@ -438,46 +438,59 @@ describe("unlockRoom — Regra 12", () => {
 // Regra 15 — cancelRoom
 // ══════════════════════════════════════════════════════════════════════════════
 
-describe("cancelRoom — Regra 15", () => {
+describe("cancelRoom — Regra 15 (cancelar exclui a sala)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
   });
+
+  const asOrganizer = () => prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1", role: "ORGANIZER" });
 
   it("throws NOT_ORGANIZER (403) when user is not ORGANIZER", async () => {
     prismaMock.roomMember.findFirst.mockResolvedValue(null);
-
-    await expect(cancelRoom("user-2", "room-1")).rejects.toMatchObject({
-      code: "NOT_ORGANIZER",
-      status: 403,
-    });
-
-    expect(prismaMock.room.update).not.toHaveBeenCalled();
+    await expect(cancelRoom("user-2", "room-1")).rejects.toMatchObject({ code: "NOT_ORGANIZER", status: 403 });
+    expect(prismaMock.room.delete).not.toHaveBeenCalled();
   });
 
-  it("throws INVALID_STATUS when room is already CANCELED", async () => {
-    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1", role: "ORGANIZER" });
-    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "CANCELED" });
-
-    await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({
-      code: "INVALID_STATUS",
-      status: 400,
-    });
-
-    expect(prismaMock.room.update).not.toHaveBeenCalled();
+  it("refuses a room that is LIVE (ROOM_LIVE) or already finished/canceled (INVALID_STATUS) and deletes nothing", async () => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "T", status: "LIVE" });
+    await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_LIVE", status: 400 });
+    for (const status of ["FINISHED", "CANCELED"]) {
+      prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "T", status });
+      await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "INVALID_STATUS", status: 400 });
+    }
+    expect(prismaMock.room.delete).not.toHaveBeenCalled();
   });
 
-  it("updates status to CANCELED when user is ORGANIZER and room is OPEN", async () => {
-    const canceledRoom = { ...FAKE_ROOM, status: "CANCELED" };
-    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1", role: "ORGANIZER" });
-    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "OPEN" });
-    prismaMock.room.update.mockResolvedValue(canceledRoom);
+  it("404 when the room does not exist", async () => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue(null);
+    await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_NOT_FOUND", status: 404 });
+  });
 
+  it("DELETES the room (no CANCELED record is kept) under the room lock, and returns what was canceled", async () => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "Terça", status: "OPEN" });
+    prismaMock.roomMember.findMany.mockResolvedValue([]);
     const result = await cancelRoom("user-1", "room-1");
+    expect(prismaMock.room.delete).toHaveBeenCalledWith({ where: { id: "room-1" } });
+    expect(prismaMock.room.update).not.toHaveBeenCalled();
+    const sql = (prismaMock.$executeRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
+    expect(sql).toContain("FOR UPDATE");
+    expect(result).toMatchObject({ id: "room-1", title: "Terça", status: "CANCELED" });
+  });
 
-    expect(prismaMock.room.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "CANCELED" } }),
-    );
-    expect(result).toMatchObject({ status: "CANCELED" });
+  it("tells everybody who was in or waiting for the room, on the room channel and on each personal channel", async () => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "Terça", status: "OPEN" });
+    prismaMock.roomMember.findMany.mockResolvedValue([{ userId: "u1" }, { userId: "u2" }]);
+    socketEmitSpy.mockClear();
+    await cancelRoom("user-1", "room-1");
+    const calls = socketEmitSpy.mock.calls.filter((c) => c[0] === "room:canceled");
+    expect(calls.length).toBe(3); // room channel + 2 people
+    expect(calls[0]![1]).toMatchObject({ roomId: "room-1", title: "Terça" });
+    expect(prismaMock.roomMember.findMany.mock.calls[0]![0].where.status).toEqual({ in: ["CONFIRMED", "WAITLIST", "PENDING"] });
   });
 });
 

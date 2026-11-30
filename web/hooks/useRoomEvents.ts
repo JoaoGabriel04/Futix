@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { mutate as globalMutate } from "swr";
+import { keys } from "../lib/keys";
 import { getSocket } from "../lib/socket";
 
 // Everything that changes what a room screen shows
@@ -47,6 +50,7 @@ export function useRoomEvents(
   onChange: () => unknown,
   { joinRoom = true, onEvent }: Options = {},
 ) {
+  const router = useRouter();
   const callback = useRef(onChange);
   const eventCallback = useRef(onEvent);
   useEffect(() => {
@@ -92,6 +96,14 @@ export function useRoomEvents(
       eventCallback.current?.(event, payload);
       refresh();
     };
+    // The organizer cancelled the room: it no longer exists (cancelling deletes it). Say so and leave the
+    // screen instead of letting it refetch a room that is gone.
+    const handleCanceled = (payload: unknown) => {
+      const title = (payload as { title?: string } | null)?.title;
+      toast.info(title ? `A sala "${title}" foi cancelada pelo organizador.` : "A sala foi cancelada pelo organizador.", { id: "room-canceled", duration: 6000 });
+      void globalMutate(keys.rooms);
+      router.replace("/inicio");
+    };
     const listeners = ROOM_EVENTS.map((event) => [event, handleRoomEvent(event)] as const);
 
     socket.connect();
@@ -100,6 +112,7 @@ export function useRoomEvents(
     socket.on("disconnect", handleDown);
     socket.on("connect_error", handleDown);
     for (const [event, listener] of listeners) socket.on(event, listener);
+    socket.on("room:canceled", handleCanceled);
 
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") refreshNow();
@@ -119,9 +132,10 @@ export function useRoomEvents(
       socket.off("disconnect", handleDown);
       socket.off("connect_error", handleDown);
       for (const [event, listener] of listeners) socket.off(event, listener);
+      socket.off("room:canceled", handleCanceled);
       if (joinRoom) socket.emit("room:leave", roomId);
       toast.dismiss(STATUS_TOAST_ID);
       // The shared socket is not disconnected here: other screens may be using it.
     };
-  }, [roomId, joinRoom]);
+  }, [roomId, joinRoom, router]);
 }
