@@ -13,6 +13,7 @@ import { roomsRouter } from "./modules/rooms/rooms.routes.js";
 import { invitesRouter } from "./modules/invites/invites.routes.js";
 import { drawsRouter } from "./modules/draws/draws.routes.js";
 import { weightsRouter } from "./modules/weights/weights.routes.js";
+import { communitiesRouter } from "./modules/communities/communities.routes.js";
 import { roomMatchesRouter, matchesRouter } from "./modules/matches/matches.routes.js";
 
 export function createApp(): Express {
@@ -42,6 +43,7 @@ export function createApp(): Express {
   app.use(authRouter);
   app.use(usersRouter);
   app.use(roomsRouter);
+  app.use(communitiesRouter);
   app.use("/rooms", membersRouter);
   app.use(invitesRouter);
   app.use(drawsRouter);
