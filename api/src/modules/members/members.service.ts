@@ -108,7 +108,7 @@ export async function joinRoom(
 
       const room = await tx.room.findUnique({
         where: { id: roomId },
-        select: { id: true, status: true, requireApproval: true },
+        select: { id: true, status: true, requireApproval: true, communityId: true },
       });
 
       if (!room || room.status !== "OPEN") {
@@ -129,6 +129,22 @@ export async function joinRoom(
       const canAskAgain = existing && (existing.status === "LEFT" || existing.status === "REJECTED");
       if (existing && !canAskAgain) {
         throw makeError("Usuário já é membro desta sala.", 409, "ALREADY_MEMBER");
+      }
+
+      // Official room of a community: the open link is for its members only. Outsiders get in
+      // through an individual invite from an organizer (see invites.service.ts).
+      if (room.communityId) {
+        const inCommunity = await tx.communityMember.findUnique({
+          where: { communityId_userId: { communityId: room.communityId, userId } },
+          select: { status: true },
+        });
+        if (inCommunity?.status !== "ACTIVE") {
+          throw makeError(
+            "Esta sala é só para membros da comunidade. Peça um convite a um organizador.",
+            403,
+            "COMMUNITY_MEMBERS_ONLY",
+          );
+        }
       }
 
       const placement = room.requireApproval

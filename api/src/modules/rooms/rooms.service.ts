@@ -5,6 +5,7 @@ import { WEIGHT_VALUE } from "@fut/shared";
 import { getIo } from "../../socket.js";
 import type { MatchForMember } from "../matches/matches.service.js";
 import { autoPromoteWaitlist, lockRoomRow, roomTransaction } from "../members/capacity.js";
+import { assertNotArchived, requireStaff } from "../communities/helpers.js";
 
 // ── types ──────────────────────────────────────────────────────────────────────
 
@@ -28,6 +29,7 @@ export type RoomWithCounts = Room & {
 };
 
 export type RoomDetail = Room & {
+  community: { id: string; name: string; slug: string; verified: boolean } | null;
   confirmedLine: number;
   confirmedGoalkeepers: number;
   myMember: MemberWithUser | null;
@@ -85,15 +87,32 @@ export async function createRoom(userId: string, data: CreateRoomInput): Promise
     );
   }
 
+  if (data.communityEntry && !data.communityId) {
+    throw makeError("O modo de entrada só vale para salas de uma comunidade.", 400, "INVALID_COMMUNITY_ENTRY");
+  }
+
+  // Official room of a community: only its president/coordinators may create it, and the
+  // entry mode decides the approval step (MEMBERS_ONLY = no approval, APPROVAL = approve each one).
+  let communityFields: { communityId: string; communityEntry: "MEMBERS_ONLY" | "APPROVAL" } | null = null;
+  if (data.communityId) {
+    const community = await prisma.community.findUnique({ where: { id: data.communityId } });
+    if (!community) throw makeError("Comunidade não encontrada.", 404, "COMMUNITY_NOT_FOUND");
+    assertNotArchived(community);
+    await requireStaff(community.id, userId);
+    communityFields = { communityId: community.id, communityEntry: data.communityEntry ?? "APPROVAL" };
+  }
+  const requireApproval = communityFields ? communityFields.communityEntry === "APPROVAL" : data.requireApproval;
+
   return prisma.room.create({
     data: {
+      ...(communityFields ?? {}),
       title: data.title,
       location: data.location,
       startsAt: new Date(data.startsAt),
       lineSlots: data.lineSlots,
       teamSize: data.teamSize,
       goalkeeperSlots: data.goalkeeperSlots,
-      requireApproval: data.requireApproval,
+      requireApproval,
       ownerId: userId,
       members: {
         create: {
@@ -154,6 +173,7 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
   const room = await prisma.room.findUnique({
     where: { id: roomId },
     include: {
+      community: { select: { id: true, name: true, slug: true, verified: true } },
       members: {
         include: {
           user: {
@@ -212,6 +232,7 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
 
   return {
     ...room,
+    community: room.community ?? null,
     confirmedLine,
     confirmedGoalkeepers,
     myMember,
@@ -331,7 +352,11 @@ export async function updateRoom(
         ...(data.lineSlots !== undefined && { lineSlots: data.lineSlots }),
         ...(data.teamSize !== undefined && { teamSize: data.teamSize }),
         ...(data.goalkeeperSlots !== undefined && { goalkeeperSlots: data.goalkeeperSlots }),
-        ...(data.requireApproval !== undefined && { requireApproval: data.requireApproval }),
+        ...(data.requireApproval !== undefined && {
+          requireApproval: data.requireApproval,
+          // In a community room the entry mode follows the approval switch
+          ...(room.communityId ? { communityEntry: data.requireApproval ? ("APPROVAL" as const) : ("MEMBERS_ONLY" as const) } : {}),
+        }),
         ...(rulesData?.matchMinutes !== undefined && { matchMinutes: rulesData.matchMinutes }),
         ...(rulesData?.winnerRule !== undefined && { winnerRule: rulesData.winnerRule }),
         ...(rulesData?.maxStarsPerTeam !== undefined && { maxStarsPerTeam: rulesData.maxStarsPerTeam }),
