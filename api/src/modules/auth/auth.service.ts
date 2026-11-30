@@ -86,11 +86,11 @@ export async function resolveOAuthIdentity(
         // Race condition: identity was created between our two queries — treat as success
         return { user: existingUser, isNew: false };
       }
-      // Email já existe → vincula este provider à conta existente e loga normalmente
-      await prisma.authIdentity.create({
-        data: { userId: existingUser.id, provider, providerId },
-      });
-      return { user: existingUser, isNew: false };
+      // The e-mail belongs to an account this social login is not linked to. Linking it here would let
+      // anybody who controls a Google/Discord account with that address walk into the account (and
+      // whatever the e-mail owner set up with a password). Refuse: the owner signs in the original way
+      // and connects the new provider on their profile (linkOAuthIdentity, which requires being signed in).
+      throw new EmailInUseOtherMethodError();
     }
   }
 
