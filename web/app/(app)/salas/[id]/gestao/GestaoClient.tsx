@@ -922,7 +922,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     {inviteLink ? (
                       <div className="flex flex-col gap-[var(--space-md)]">
                         <p className="text-caption-regular text-text-secondary">
-                          Link de uso único válido por 24h:
+                          Convite individual (uso único, vale 24h). Para divulgar num grupo, use Compartilhar na tela da sala:
                         </p>
                         <div className="bg-bg-surface border border-border-default rounded-lg px-[var(--space-lg)] py-[var(--space-md)] flex items-center justify-between gap-[var(--space-md)]">
                           <span className="text-caption-regular text-text-primary truncate flex-1">
@@ -954,7 +954,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                       >
                         {settingsLoading === "invite"
                           ? "Gerando..."
-                          : "Gerar link de convite"}
+                          : "Gerar convite individual"}
                       </Button>
                     )}
                   </section>
@@ -1349,12 +1349,12 @@ export function GestaoClient({ id }: GestaoClientProps) {
               {isOrgOrCoOrg && (
                 <section className="flex flex-col gap-[var(--space-lg)]">
                   <h2 className="text-heading-h3 text-accent-default">
-                    Convite
+                    Convite individual
                   </h2>
                   {inviteLink ? (
                     <div className="flex flex-col gap-[var(--space-md)]">
                       <p className="text-caption-regular text-text-secondary">
-                        Link de uso único válido por 24h:
+                        Convite individual (uso único, vale 24h). Para divulgar num grupo, use Compartilhar na tela da sala:
                       </p>
                       <div className="bg-bg-surface border border-border-default rounded-lg px-[var(--space-lg)] py-[var(--space-md)] flex items-center justify-between gap-[var(--space-md)]">
                         <span className="text-caption-regular text-text-primary truncate flex-1">
@@ -1384,7 +1384,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                       onClick={handleGenerateInvite}
                       disabled={settingsLoading === "invite"}
                     >
-                      {settingsLoading === "invite" ? "Gerando..." : "Gerar link de convite"}
+                      {settingsLoading === "invite" ? "Gerando..." : "Gerar convite individual"}
                     </Button>
                   )}
                 </section>

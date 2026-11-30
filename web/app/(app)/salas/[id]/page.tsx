@@ -478,16 +478,19 @@ export default function SalaPage() {
             onClick={handleOpenInvite}
             disabled={inviteLoading}
           >
-            {inviteLoading ? "Gerando..." : "Convidar amigo"}
+            {inviteLoading ? "Gerando..." : "Convite individual"}
           </Button>
         </div>
       )}
 
       {/* Invite BottomSheet */}
       <BottomSheet open={showInvite} onClose={() => setShowInvite(false)}>
-        <p className="text-heading-h2 text-text-primary">Convidar amigo de fora</p>
+        <p className="text-heading-h2 text-text-primary">Convite individual</p>
         <p className="text-caption-regular text-text-secondary">
           {room.title} · {totalConfirmed} de {totalSlots} vagas preenchidas
+        </p>
+        <p className="text-caption-regular text-text-secondary">
+          Um link só para uma pessoa: vale por 24 horas e deixa de funcionar depois de usado, e fica registrado que foi você quem convidou. Para divulgar a sala num grupo, use o botão Compartilhar.
         </p>
         {inviteLoading ? (
           <p className="text-body-regular text-text-muted">Gerando link...</p>
@@ -549,8 +552,8 @@ export default function SalaPage() {
           </button>
         </div>
         <p className="text-caption-regular text-text-muted">
-          Quem abrir o link escolhe a função (linha ou goleiro) e envia o pedido. A entrada
-          continua sujeita à aprovação do organizador.
+          Link aberto: não expira e qualquer pessoa pode usar, ideal para o grupo. Quem abrir escolhe a
+          função (linha ou goleiro) e envia o pedido; a entrada continua sujeita às regras da sala.
         </p>
         <Button variant="Primary" size="Large" className="w-full" onClick={handleCopyShare}>
           {shareCopied ? "Link copiado!" : "Copiar link"}
