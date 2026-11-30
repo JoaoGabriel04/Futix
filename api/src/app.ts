@@ -17,7 +17,9 @@ import { roomMatchesRouter, matchesRouter } from "./modules/matches/matches.rout
 export function createApp(): Express {
   const app = express();
 
-  app.set("trust proxy", 1); // trust first reverse-proxy hop (Render)
+  // Rate limits are keyed by req.ip, so this must point at the real client:
+  // web (Vercel) forwards the client IP in x-forwarded-for and Render appends its own hop.
+  app.set("trust proxy", env.TRUST_PROXY_HOPS ?? (env.NODE_ENV === "production" ? 2 : 1));
 
   app.use(helmet());
   app.use(

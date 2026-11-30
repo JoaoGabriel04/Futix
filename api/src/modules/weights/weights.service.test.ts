@@ -8,6 +8,7 @@ const { prismaMock } = vi.hoisted(() => {
     roomMember: { findMany: vi.fn(), findFirst: vi.fn() },
     playerWeight: { findMany: vi.fn(), upsert: vi.fn() },
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
   };
   return { prismaMock };
 });
@@ -180,6 +181,10 @@ describe("updateRoom (rooms.service) — R21 rules fields", () => {
       members: [],
     });
     prismaMock.room.update.mockResolvedValue({ id: ROOM_ID, status: "DRAWN", matchMinutes: 15 });
+    // updateRoom now writes inside a transaction (room lock + auto-promotion); the mock is the tx.
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
+      fn(prismaMock),
+    );
 
     const result = await updateRoom("user-1", ROOM_ID, {}, { matchMinutes: 15 });
 

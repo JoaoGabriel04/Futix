@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { forwardedForHeader } from "@/lib/clientIp";
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -13,7 +14,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const body = await request.json();
     const res = await fetch(`${apiUrl}/auth/register`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...forwardedForHeader(request) },
       body: JSON.stringify(body),
     });
     const data: unknown = await res.json();

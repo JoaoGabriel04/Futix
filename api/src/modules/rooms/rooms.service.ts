@@ -4,6 +4,7 @@ import type { CreateRoomInput, UpdateRoomInput, UpdateRoomRulesInput, Summary } 
 import { WEIGHT_VALUE } from "@fut/shared";
 import { getIo } from "../../socket.js";
 import type { MatchForMember } from "../matches/matches.service.js";
+import { autoPromoteWaitlist, lockRoomRow, roomTransaction } from "../members/capacity.js";
 
 // ── types ──────────────────────────────────────────────────────────────────────
 
@@ -48,6 +49,17 @@ function assertFutureDate(startsAt: string): void {
   }
 }
 
+// A draw needs at least two full teams, otherwise the room could never start.
+function assertTeamFormat(lineSlots: number, teamSize: number): void {
+  if (teamSize * 2 > lineSlots) {
+    throw makeError(
+      `Com ${teamSize} jogadores por time são necessárias pelo menos ${teamSize * 2} vagas de linha para formar dois times.`,
+      400,
+      "INVALID_TEAM_SIZE",
+    );
+  }
+}
+
 // ── service functions ──────────────────────────────────────────────────────────
 
 export async function createRoom(userId: string, data: CreateRoomInput): Promise<Room> {
@@ -55,6 +67,14 @@ export async function createRoom(userId: string, data: CreateRoomInput): Promise
   if (data.lineSlots < 2) throw makeError("Vagas de linha deve ser no mínimo 2.", 400, "INVALID_LINE_SLOTS");
   if (data.teamSize < 1) throw makeError("Jogadores por time deve ser no mínimo 1.", 400, "INVALID_TEAM_SIZE");
   if (data.goalkeeperSlots < 0) throw makeError("Vagas de goleiro não pode ser negativo.", 400, "INVALID_GOALKEEPER_SLOTS");
+  assertTeamFormat(data.lineSlots, data.teamSize);
+  if (data.playRole === "GOALKEEPER" && data.goalkeeperSlots < 1) {
+    throw makeError(
+      "Você escolheu entrar como goleiro, então a sala precisa de pelo menos 1 vaga de goleiro.",
+      400,
+      "INVALID_GOALKEEPER_SLOTS",
+    );
+  }
 
   return prisma.room.create({
     data: {
@@ -155,12 +175,38 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
 
   const myMember = room.members.find((m) => m.userId === userId) ?? null;
 
+  // Privacy: this endpoint is open to any logged-in user (it feeds the "enter room" page),
+  // so what comes back depends on who is asking.
+  //  - organizer / co-organizer: full roster, with phones;
+  //  - everybody else: only confirmed + waitlisted people (never pending or rejected
+  //    requests), and phones stay hidden. The one exception is the organizers' own
+  //    phone, which any member (even a pending one) needs for the "warn on WhatsApp" button.
+  const isStaff =
+    room.ownerId === userId ||
+    (myMember !== null &&
+      myMember.status === "CONFIRMED" &&
+      (myMember.role === "ORGANIZER" || myMember.role === "CO_ORGANIZER"));
+
+  const visibleMembers = (
+    isStaff
+      ? room.members
+      : room.members.filter(
+          (m) => m.userId === userId || m.status === "CONFIRMED" || m.status === "WAITLIST",
+        )
+  ).map((m) => {
+    const canSeePhone =
+      isStaff ||
+      m.userId === userId ||
+      (myMember !== null && (m.role === "ORGANIZER" || m.role === "CO_ORGANIZER"));
+    return canSeePhone ? m : { ...m, user: { ...m.user, phone: null } };
+  });
+
   return {
     ...room,
     confirmedLine,
     confirmedGoalkeepers,
     myMember,
-    members: room.members,
+    members: visibleMembers,
   };
 }
 
@@ -183,7 +229,8 @@ export async function updateRoom(
     rulesData !== undefined &&
     (rulesData.matchMinutes !== undefined ||
       rulesData.winnerRule !== undefined ||
-      rulesData.maxStarsPerTeam !== undefined);
+      rulesData.maxStarsPerTeam !== undefined ||
+      rulesData.autoPromote !== undefined);
 
   if (!hasFormatFields && !hasRulesFields) {
     throw makeError("Nenhum campo para atualizar.", 400, "NO_FIELDS");
@@ -215,6 +262,10 @@ export async function updateRoom(
 
     if (data.startsAt !== undefined) assertFutureDate(data.startsAt);
 
+    if (data.lineSlots !== undefined || data.teamSize !== undefined) {
+      assertTeamFormat(data.lineSlots ?? room.lineSlots, data.teamSize ?? room.teamSize);
+    }
+
     const confirmedLine = room.members.filter((m) => m.playRole === "LINE").length;
     const confirmedGoalkeepers = room.members.filter((m) => m.playRole === "GOALKEEPER").length;
 
@@ -240,23 +291,68 @@ export async function updateRoom(
     if (!(allowed as readonly string[]).includes(room.status)) {
       throw makeError("Não é possível alterar as regras após o início das partidas.", 400, "ROOM_STARTED");
     }
+
+    // At most one "craque" slot per player of a team.
+    const teamSizeAfter = data.teamSize ?? room.teamSize;
+    const maxStars = rulesData?.maxStarsPerTeam ?? room.maxStarsPerTeam;
+    if (rulesData?.maxStarsPerTeam !== undefined && maxStars > teamSizeAfter) {
+      throw makeError(
+        `O máximo de craques por time não pode passar de ${teamSizeAfter} (jogadores por time).`,
+        400,
+        "INVALID_MAX_STARS",
+      );
+    }
   }
 
-  return prisma.room.update({
-    where: { id: roomId },
-    data: {
-      ...(data.title !== undefined && { title: data.title }),
-      ...(data.location !== undefined && { location: data.location }),
-      ...(data.startsAt !== undefined && { startsAt: new Date(data.startsAt) }),
-      ...(data.lineSlots !== undefined && { lineSlots: data.lineSlots }),
-      ...(data.teamSize !== undefined && { teamSize: data.teamSize }),
-      ...(data.goalkeeperSlots !== undefined && { goalkeeperSlots: data.goalkeeperSlots }),
-      ...(data.requireApproval !== undefined && { requireApproval: data.requireApproval }),
-      ...(rulesData?.matchMinutes !== undefined && { matchMinutes: rulesData.matchMinutes }),
-      ...(rulesData?.winnerRule !== undefined && { winnerRule: rulesData.winnerRule }),
-      ...(rulesData?.maxStarsPerTeam !== undefined && { maxStarsPerTeam: rulesData.maxStarsPerTeam }),
-    },
+  const slotsOrPromotionChanged =
+    data.lineSlots !== undefined ||
+    data.goalkeeperSlots !== undefined ||
+    rulesData?.autoPromote !== undefined;
+
+  const { updated, promotedIds } = await roomTransaction(async (tx) => {
+    // Same room lock as join/approve/leave: the slot count we promote against is stable.
+    await lockRoomRow(tx, roomId);
+
+    const updatedRoom = await tx.room.update({
+      where: { id: roomId },
+      data: {
+        ...(data.title !== undefined && { title: data.title }),
+        ...(data.location !== undefined && { location: data.location }),
+        ...(data.startsAt !== undefined && { startsAt: new Date(data.startsAt) }),
+        ...(data.lineSlots !== undefined && { lineSlots: data.lineSlots }),
+        ...(data.teamSize !== undefined && { teamSize: data.teamSize }),
+        ...(data.goalkeeperSlots !== undefined && { goalkeeperSlots: data.goalkeeperSlots }),
+        ...(data.requireApproval !== undefined && { requireApproval: data.requireApproval }),
+        ...(rulesData?.matchMinutes !== undefined && { matchMinutes: rulesData.matchMinutes }),
+        ...(rulesData?.winnerRule !== undefined && { winnerRule: rulesData.winnerRule }),
+        ...(rulesData?.maxStarsPerTeam !== undefined && { maxStarsPerTeam: rulesData.maxStarsPerTeam }),
+        ...(rulesData?.autoPromote !== undefined && { autoPromote: rulesData.autoPromote }),
+      },
+    });
+
+    // More vacancies, or auto-promotion just switched on: let the waitlist fill them.
+    const promoted: string[] = [];
+    if (slotsOrPromotionChanged) {
+      promoted.push(...(await autoPromoteWaitlist(tx, roomId, "LINE", userId)));
+      promoted.push(...(await autoPromoteWaitlist(tx, roomId, "GOALKEEPER", userId)));
+    }
+
+    return { updated: updatedRoom, promotedIds: promoted };
   });
+
+  if (promotedIds.length > 0) {
+    try {
+      const io = getIo();
+      for (const memberId of promotedIds) {
+        io.to(`room:${roomId}`).emit("member:updated", { memberId, status: "CONFIRMED" });
+      }
+      io.to(`room:${roomId}`).emit("waitlist:updated", { roomId });
+    } catch {
+      /* socket not initialised (tests) */
+    }
+  }
+
+  return updated;
 }
 
 export async function lockRoom(userId: string, roomId: string): Promise<Room> {

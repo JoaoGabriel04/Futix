@@ -6,6 +6,10 @@ const envSchema = z
     PORT: z.coerce.number().default(4000),
     DATABASE_URL: z.string().min(1),
     JWT_SECRET: z.string().min(32),
+    // How many reverse proxies sit in front of the API (Express "trust proxy" hop count).
+    // Production runs Vercel (web, forwards the real client IP) -> Render (adds its own hop),
+    // so the real client is 2 hops from the app. Local development has 1.
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
     JWT_EXPIRES_IN: z.string().default("15m"),
     REFRESH_EXPIRES_IN: z.string().default("30d"),
     WEB_URL: z.string().url(),

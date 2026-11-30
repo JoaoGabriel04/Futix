@@ -35,18 +35,23 @@ export function createSocketServer(httpServer: HttpServer) {
   });
 
   io.on("connection", (socket) => {
+    // Personal channel: lets the API pull this user out of a room channel when they
+    // leave or are removed (see evictFromRoomChannel).
+    void socket.join(`user:${socket.data.userId as string}`);
+
     /**
      * Join a room for receiving updates.
-     * Validates that the user is a member or organizer of the room.
+     * Validates that the user is a confirmed member or the owner of the room.
      * Emits "error" if the user is not authorized.
      */
     socket.on("room:join", async (roomId: string) => {
       try {
         const userId = socket.data.userId as string;
 
-        // Validate that userId is a member or organizer of the room
+        // Only people actually in the room follow it live. Pending/rejected requests,
+        // waitlisted visitors and removed players must not receive match events.
         const member = await prisma.roomMember.findFirst({
-          where: { roomId, userId },
+          where: { roomId, userId, status: "CONFIRMED" },
           select: { id: true, role: true },
         });
 
@@ -90,6 +95,18 @@ let io: Server;
 
 export function setIo(server: Server): void {
   io = server;
+}
+
+/**
+ * Takes every socket of `userId` out of the room channel (used when the player leaves or is
+ * removed, so an already-open connection stops receiving the room's events).
+ */
+export function evictFromRoomChannel(roomId: string, userId: string): void {
+  try {
+    getIo().in(`user:${userId}`).socketsLeave(`room:${roomId}`);
+  } catch {
+    /* socket server not initialised (tests) */
+  }
 }
 
 export function getIo(): Server {

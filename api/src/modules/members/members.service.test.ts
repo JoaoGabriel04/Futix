@@ -18,13 +18,22 @@ const { prismaMock } = vi.hoisted(() => {
       count: vi.fn(),
       findMany: vi.fn(),
       aggregate: vi.fn(),
+      updateMany: vi.fn(),
     },
+    memberAuditLog: { create: vi.fn() },
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
   };
 
   return { prismaMock };
 });
+
+// Services run their writes inside prisma.$transaction(async (tx) => ...). For the simple
+// single-table tests the transaction client can simply be the mock itself.
+const passthroughTransaction = () =>
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
+    fn(prismaMock),
+  );
 
 vi.mock("../../lib/prisma.js", () => ({
   prisma: prismaMock,
@@ -39,6 +48,7 @@ import {
   promoteMember,
   addCoOrganizer,
   removeCoOrganizer,
+  removeMember,
 } from "./members.service.js";
 
 // ── shared fixtures ────────────────────────────────────────────────────────────
@@ -48,7 +58,16 @@ const FAKE_OPEN_ROOM = {
   status: "OPEN",
   lineSlots: 10,
   goalkeeperSlots: 2,
-} as unknown as { id: string; status: string; lineSlots: number; goalkeeperSlots: number };
+  requireApproval: true,
+  autoPromote: true,
+} as unknown as {
+  id: string;
+  status: string;
+  lineSlots: number;
+  goalkeeperSlots: number;
+  requireApproval: boolean;
+  autoPromote: boolean;
+};
 
 const fakeMember = (overrides: Partial<RoomMember & { room: unknown }> = {}): RoomMember & { room: unknown } =>
   ({
@@ -73,12 +92,13 @@ const fakeMember = (overrides: Partial<RoomMember & { room: unknown }> = {}): Ro
 
 describe("joinRoom — Regra 3", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    passthroughTransaction();
   });
 
   // Test 1: sala não OPEN → ROOM_NOT_OPEN
   it("throws ROOM_NOT_OPEN (400) when the room status is not OPEN", async () => {
-    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", status: "LOCKED" });
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", status: "LOCKED", requireApproval: true });
 
     await expect(joinRoom("user-1", "room-1", { playRole: "LINE" })).rejects.toMatchObject({
       code: "ROOM_NOT_OPEN",
@@ -124,6 +144,40 @@ describe("joinRoom — Regra 3", () => {
     );
     expect(result).toEqual(created);
   });
+
+  // requireApproval=false: o pedido não fica PENDING, entra direto respeitando as vagas
+  it("without approval: confirms right away when the role has a free slot", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_OPEN_ROOM, requireApproval: false });
+    prismaMock.roomMember.findFirst.mockResolvedValue(null);
+    prismaMock.roomMember.count.mockResolvedValue(3); // 3 < 10
+    prismaMock.roomMember.create.mockImplementation(({ data }: { data: object }) => Promise.resolve(data));
+
+    const result = await joinRoom("user-1", "room-1", { playRole: "LINE" });
+
+    expect(result).toMatchObject({ status: "CONFIRMED", waitlistPosition: null });
+  });
+
+  it("without approval: goes to the end of the waitlist when the role is full", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_OPEN_ROOM, requireApproval: false });
+    prismaMock.roomMember.findFirst.mockResolvedValue(null);
+    prismaMock.roomMember.count.mockResolvedValue(10); // 10 === 10 slots
+    prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: 2 } });
+    prismaMock.roomMember.create.mockImplementation(({ data }: { data: object }) => Promise.resolve(data));
+
+    const result = await joinRoom("user-1", "room-1", { playRole: "LINE" });
+
+    expect(result).toMatchObject({ status: "WAITLIST", waitlistPosition: 3 });
+  });
+
+  it("takes the room lock before reading vacancies (serialises concurrent joins)", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_OPEN_ROOM);
+    prismaMock.roomMember.findFirst.mockResolvedValue(null);
+    prismaMock.roomMember.create.mockResolvedValue(fakeMember());
+
+    await joinRoom("user-1", "room-1", { playRole: "LINE" });
+
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -132,7 +186,8 @@ describe("joinRoom — Regra 3", () => {
 
 describe("leaveRoom — Regra 9", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    passthroughTransaction();
   });
 
   // Test 4: organizador não pode sair → ORGANIZER_CANNOT_LEAVE
@@ -182,16 +237,96 @@ describe("leaveRoom — Regra 9", () => {
     );
     expect(prismaMock.roomMember.delete).not.toHaveBeenCalled();
   });
+
+  // ── promoção automática da lista de espera ──────────────────────────────────
+
+  const confirmedLeaver = () =>
+    fakeMember({ status: "CONFIRMED", role: "PLAYER", playRole: "LINE", room: { status: "OPEN" } });
+
+  it("auto-promotes the head of the waitlist when a confirmed player leaves", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(confirmedLeaver());
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_OPEN_ROOM); // autoPromote: true, 10 slots
+    prismaMock.roomMember.count.mockResolvedValue(9); // 1 free slot after the leaver is gone
+    prismaMock.roomMember.findMany
+      .mockResolvedValueOnce([{ id: "waiting-1" }]) // waitlist head
+      .mockResolvedValueOnce([]); // renumber pass
+
+    await leaveRoom("user-1", "room-1");
+
+    expect(prismaMock.roomMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "waiting-1" },
+        data: expect.objectContaining({ status: "CONFIRMED", waitlistPosition: null }),
+      }),
+    );
+    expect(prismaMock.memberAuditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ memberId: "waiting-1", action: "AUTO_PROMOTED" }),
+    });
+  });
+
+  it("promotes only as many people as there are free slots", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(confirmedLeaver());
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_OPEN_ROOM);
+    prismaMock.roomMember.count.mockResolvedValue(9); // exactly 1 free
+    prismaMock.roomMember.findMany.mockResolvedValue([]);
+
+    await leaveRoom("user-1", "room-1");
+
+    expect(prismaMock.roomMember.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 1, where: expect.objectContaining({ status: "WAITLIST" }) }),
+    );
+  });
+
+  it("does NOT promote when the organizer turned autoPromote off", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(confirmedLeaver());
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_OPEN_ROOM, autoPromote: false });
+
+    await leaveRoom("user-1", "room-1");
+
+    expect(prismaMock.roomMember.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.memberAuditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("does NOT promote once the room is no longer OPEN/LOCKED (substitution flow takes over)", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(confirmedLeaver());
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_OPEN_ROOM, status: "DRAWN" });
+
+    await leaveRoom("user-1", "room-1");
+
+    expect(prismaMock.roomMember.findMany).not.toHaveBeenCalled();
+  });
+
+  it("renumbers the waitlist when a waitlisted player leaves (no gaps)", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(
+      fakeMember({ status: "WAITLIST", role: "PLAYER", playRole: "LINE", room: { status: "OPEN" } }),
+    );
+    prismaMock.roomMember.findMany.mockResolvedValue([
+      { id: "w-a", waitlistPosition: 1 },
+      { id: "w-c", waitlistPosition: 3 }, // position 2 just left
+    ]);
+
+    await leaveRoom("user-1", "room-1");
+
+    expect(prismaMock.roomMember.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.roomMember.update).toHaveBeenCalledWith({
+      where: { id: "w-c" },
+      data: { waitlistPosition: 2 },
+    });
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
 // Regra 4 — approveMember
 // ══════════════════════════════════════════════════════════════════════════════
 
-function makeTxMock(pendingMember: Partial<RoomMember>, countValue: number, roomSlots = { lineSlots: 10, goalkeeperSlots: 2 }) {
+function makeTxMock(
+  pendingMember: Partial<RoomMember>,
+  countValue: number,
+  roomSlots: { lineSlots: number; goalkeeperSlots: number; status?: string } = { lineSlots: 10, goalkeeperSlots: 2 },
+) {
   return {
     $executeRaw: vi.fn().mockResolvedValue(1),
-    room: { findUnique: vi.fn().mockResolvedValue(roomSlots) },
+    room: { findUnique: vi.fn().mockResolvedValue({ status: "OPEN", ...roomSlots }) },
     roomMember: {
       findFirst: vi.fn().mockResolvedValue(fakeMember({ status: "PENDING", roomId: "room-1", ...pendingMember })),
       count: vi.fn().mockResolvedValue(countValue),
@@ -229,6 +364,38 @@ describe("approveMember — Regra 4", () => {
       code: "INVALID_STATUS",
       status: 400,
     });
+  });
+
+  // Aprovar em sala cancelada/finalizada/em andamento não pode confirmar ninguém
+  it.each(["CANCELED", "FINISHED", "DRAWN", "LIVE"])(
+    "throws ROOM_NOT_OPEN (400) when the room is %s",
+    async (status) => {
+      const tx = makeTxMock({ playRole: "LINE" }, 0, { lineSlots: 10, goalkeeperSlots: 2, status });
+      prismaMock.$transaction.mockImplementation(async (fn: (t: typeof prismaMock) => Promise<RoomMember>) =>
+        fn(tx as unknown as typeof prismaMock),
+      );
+
+      await expect(approveMember("approver-1", "room-1", "member-1")).rejects.toMatchObject({
+        code: "ROOM_NOT_OPEN",
+        status: 400,
+      });
+      expect(tx.roomMember.update).not.toHaveBeenCalled();
+    },
+  );
+
+  // Dois aprovadores ao mesmo tempo: a trava da SALA (não só do membro) é que serializa
+  it("locks the whole room row before counting vacancies", async () => {
+    const tx = makeTxMock({ playRole: "LINE" }, 5);
+    prismaMock.$transaction.mockImplementation(async (fn: (t: typeof prismaMock) => Promise<RoomMember>) =>
+      fn(tx as unknown as typeof prismaMock),
+    );
+
+    await approveMember("approver-1", "room-1", "member-1");
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const sql = (tx.$executeRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
+    expect(sql).toContain('"Room"');
+    expect(sql).toContain("FOR UPDATE");
   });
 
   // Test 8: jogador de linha com vaga → CONFIRMED
@@ -329,7 +496,8 @@ describe("rejectMember — Regra 5", () => {
 
 describe("promoteMember — Regra 8", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    passthroughTransaction();
   });
 
   // Test 12: sem vaga → NO_VACANCY
@@ -338,7 +506,7 @@ describe("promoteMember — Regra 8", () => {
       fakeMember({
         status: "WAITLIST",
         playRole: "LINE",
-        room: { lineSlots: 10, goalkeeperSlots: 2 },
+        room: { status: "OPEN", lineSlots: 10, goalkeeperSlots: 2 },
       }),
     );
     prismaMock.roomMember.count.mockResolvedValue(10); // 10 === 10 slots → sem vaga
@@ -359,7 +527,7 @@ describe("promoteMember — Regra 8", () => {
       fakeMember({
         status: "WAITLIST",
         playRole: "LINE",
-        room: { lineSlots: 10, goalkeeperSlots: 2 },
+        room: { status: "OPEN", lineSlots: 10, goalkeeperSlots: 2 },
       }),
     );
     prismaMock.roomMember.count.mockResolvedValue(7); // 7 < 10 → há vaga
@@ -531,5 +699,130 @@ describe("removeCoOrganizer — Regra 10", () => {
       }),
     );
     expect(result.role).toBe("PLAYER");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Pedir de novo / trocar de função
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("joinRoom — asking again", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    passthroughTransaction();
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_OPEN_ROOM);
+    prismaMock.roomMember.update.mockImplementation(({ data }: { data: object }) => Promise.resolve(data));
+  });
+
+  it.each(["LEFT", "REJECTED"] as const)(
+    "someone who is %s can ask again: same row goes back to PENDING (role reset to PLAYER)",
+    async (status) => {
+      prismaMock.roomMember.findFirst.mockResolvedValue(
+        fakeMember({ status, role: "CO_ORGANIZER", playRole: "LINE", decidedById: "org-1" }),
+      );
+
+      const result = await joinRoom("user-1", "room-1", { playRole: "GOALKEEPER" });
+
+      expect(prismaMock.roomMember.create).not.toHaveBeenCalled();
+      expect(prismaMock.roomMember.update).toHaveBeenCalledWith({
+        where: { id: "member-1" },
+        data: expect.objectContaining({
+          status: "PENDING",
+          role: "PLAYER",
+          playRole: "GOALKEEPER",
+          waitlistPosition: null,
+          decidedById: null,
+        }),
+      });
+      expect(result).toMatchObject({ status: "PENDING" });
+    },
+  );
+
+  it("a returning member in a room without approval is placed by vacancy, not left PENDING", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_OPEN_ROOM, requireApproval: false });
+    prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "LEFT" }));
+    prismaMock.roomMember.count.mockResolvedValue(10); // full
+    prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: 0 } });
+
+    const result = await joinRoom("user-1", "room-1", { playRole: "LINE" });
+
+    expect(result).toMatchObject({ status: "WAITLIST", waitlistPosition: 1 });
+  });
+
+  it("a PENDING request can switch role by asking with the other role", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "PENDING", playRole: "LINE" }));
+
+    await joinRoom("user-1", "room-1", { playRole: "GOALKEEPER" });
+
+    expect(prismaMock.roomMember.update).toHaveBeenCalledWith({
+      where: { id: "member-1" },
+      data: { playRole: "GOALKEEPER" },
+    });
+  });
+
+  it.each([
+    ["PENDING", "LINE"],
+    ["CONFIRMED", "LINE"],
+    ["CONFIRMED", "GOALKEEPER"],
+    ["WAITLIST", "LINE"],
+  ] as const)("still rejects %s asking as %s with ALREADY_MEMBER", async (status, asRole) => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status, playRole: "LINE" }));
+
+    await expect(joinRoom("user-1", "room-1", { playRole: asRole })).rejects.toMatchObject({
+      code: "ALREADY_MEMBER",
+      status: 409,
+    });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// removeMember — co-organizadores
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("removeMember — co-organizers", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    passthroughTransaction();
+  });
+
+  const coOrgTarget = () =>
+    fakeMember({ id: "member-co2", userId: "co-2", role: "CO_ORGANIZER", status: "CONFIRMED", room: { status: "OPEN" } });
+
+  it("a co-organizer cannot remove another co-organizer (403 NOT_ORGANIZER)", async () => {
+    prismaMock.roomMember.findFirst
+      .mockResolvedValueOnce(coOrgTarget()) // target
+      .mockResolvedValueOnce({ role: "CO_ORGANIZER" }); // requester
+
+    await expect(removeMember("co-1", "room-1", "member-co2")).rejects.toMatchObject({
+      code: "NOT_ORGANIZER",
+      status: 403,
+    });
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+    expect(prismaMock.roomMember.delete).not.toHaveBeenCalled();
+  });
+
+  it("the organizer can remove a co-organizer", async () => {
+    prismaMock.roomMember.findFirst
+      .mockResolvedValueOnce(coOrgTarget())
+      .mockResolvedValueOnce({ role: "ORGANIZER" });
+    prismaMock.room.findUnique.mockResolvedValue(undefined);
+
+    await removeMember("org-1", "room-1", "member-co2");
+
+    expect(prismaMock.roomMember.update).toHaveBeenCalledWith({
+      where: { id: "member-co2" },
+      data: { status: "LEFT" },
+    });
+  });
+
+  it("a co-organizer can still remove a regular player", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValueOnce(
+      fakeMember({ role: "PLAYER", status: "PENDING", room: { status: "OPEN" } }),
+    );
+
+    await removeMember("co-1", "room-1", "member-1");
+
+    expect(prismaMock.roomMember.delete).toHaveBeenCalledTimes(1);
   });
 });

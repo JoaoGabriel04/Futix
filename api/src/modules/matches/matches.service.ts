@@ -19,6 +19,9 @@ function makeError(
   return error;
 }
 
+// DrawTeam.queuePosition sentinel for the "Sem time" leftover pseudo-team (see draws.service.ts)
+const LEFTOVER_QUEUE_POSITION = -1;
+
 // ── types ──────────────────────────────────────────────────────────────────────
 
 export interface MatchForOrg {
@@ -180,6 +183,20 @@ function calcScoreFromEvents(
   return { scoreA, scoreB };
 }
 
+// Seconds of play so far. `startedAt` is the last start/resume instant and `elapsedSeconds`
+// the time accumulated before it, so a LIVE match adds the running segment while a PAUSED
+// one is already complete. Never beyond the match limit.
+function playedSeconds(
+  match: { status: string; startedAt: Date; elapsedSeconds: number; limitSeconds: number },
+  now: Date,
+): number {
+  const running =
+    match.status === "LIVE"
+      ? Math.max(0, Math.floor((now.getTime() - match.startedAt.getTime()) / 1000))
+      : 0;
+  return Math.min(match.elapsedSeconds + running, match.limitSeconds);
+}
+
 // ── save rotation helper ───────────────────────────────────────────────────────
 
 async function saveRotation(
@@ -214,12 +231,18 @@ async function saveRotation(
   });
   if (!draw || draw.teams.length === 0) return null;
 
-  const teams: DrawTeamSnapshot[] = draw.teams.map((t) => ({
-    id: t.id,
-    playerIds: t.playerIds,
-    queuePosition: t.queuePosition,
-    consecutiveWins: t.consecutiveWins,
-  }));
+  // The "Sem time" leftover pseudo-team (queuePosition = -1 sentinel) never takes
+  // part in the rotation: feeding it to computeRotation treated it as a real queued
+  // team and made match end fail (500) whenever players were left over.
+  const teams: DrawTeamSnapshot[] = draw.teams
+    .filter((t) => t.queuePosition !== LEFTOVER_QUEUE_POSITION)
+    .map((t) => ({
+      id: t.id,
+      playerIds: t.playerIds,
+      queuePosition: t.queuePosition,
+      consecutiveWins: t.consecutiveWins,
+    }));
+  if (teams.length === 0) return null;
 
   // Load weights (room owner's assessments)
   const allPlayerIds = teams.flatMap((t) => t.playerIds);
@@ -298,8 +321,19 @@ export async function startMatch(userId: string, roomId: string): Promise<MatchF
     throw makeError("Não há dois times em quadra para iniciar a partida.", 400, "NO_TEAMS_ON_COURT");
   }
 
+  // Players marked absent (NO_SHOW), removed, or who left stay inside the DrawTeam rows (the
+  // substitution flow locates their team through them), but must never take the court: the
+  // rotation keeps shuffling them between teams, so the roster is filtered per match.
+  const gone = await prisma.roomMember.findMany({
+    where: { roomId, status: { in: ["NO_SHOW", "REMOVED", "LEFT"] } },
+    select: { userId: true },
+  });
+  const goneIds = new Set(gone.map((m) => m.userId));
+
   const teamA = draw.teams[0]!;
   const teamB = draw.teams[1]!;
+  const teamAPlayerIds = teamA.playerIds.filter((id) => !goneIds.has(id));
+  const teamBPlayerIds = teamB.playerIds.filter((id) => !goneIds.has(id));
 
   // Count existing matches for numbering
   const matchCount = await prisma.match.count({ where: { roomId } });
@@ -315,8 +349,8 @@ export async function startMatch(userId: string, roomId: string): Promise<MatchF
         number: matchCount + 1,
         teamAId: teamA.id,
         teamBId: teamB.id,
-        teamAPlayerIds: teamA.playerIds,
-        teamBPlayerIds: teamB.playerIds,
+        teamAPlayerIds,
+        teamBPlayerIds,
         limitSeconds,
         status: "LIVE",
         startedAt: now,
@@ -537,6 +571,7 @@ export async function addGoal(
           endReason: "GOALS",
           winnerTeamId,
           endedAt,
+          elapsedSeconds: Math.min(atSecond, match.limitSeconds),
         },
       });
 
@@ -666,6 +701,7 @@ export async function endMatch(userId: string, matchId: string): Promise<MatchFo
         endReason: "MANUAL",
         winnerTeamId,
         endedAt,
+        elapsedSeconds: playedSeconds(match, endedAt),
       },
     });
 

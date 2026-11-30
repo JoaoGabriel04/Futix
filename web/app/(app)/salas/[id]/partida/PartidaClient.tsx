@@ -39,6 +39,16 @@ interface MatchEventPayload {
   endReason?: string | null;
 }
 
+// `elapsedSeconds` only holds the time accumulated up to the last pause; a running match also
+// has the segment since `startedAt`. Without it every play showed "00:00" in the event list.
+function playedAt(data: MatchEventPayload): number {
+  if (data.status !== "LIVE") return data.elapsedSeconds;
+  const running = Math.floor(
+    (new Date(data.serverNow).getTime() - new Date(data.startedAt).getTime()) / 1000,
+  );
+  return Math.min(data.elapsedSeconds + Math.max(0, running), data.limitSeconds);
+}
+
 interface LocalEvent {
   id: string;
   atSecond: number;
@@ -135,13 +145,25 @@ export function PartidaClient({ id }: PartidaClientProps) {
     }
   }, [matchesList, finishedMatch]);
 
+  // The session may be cached from the draw screen (no match yet) when we arrive right after
+  // "Iniciar partida"; without this the organizer saw "Nenhuma partida em andamento" until reload.
+  useEffect(() => {
+    void mutateSession();
+  }, [mutateSession]);
+
   // ---------------------------------------------------------------------------
   // Socket: subscribe to match events
   // ---------------------------------------------------------------------------
   useEffect(() => {
     const socket = getSocket();
+    // The server forgets which rooms a socket joined when the connection drops, so the room
+    // is joined again on every (re)connect, not only once. Joining twice is harmless.
+    const joinRoom = () => {
+      socket.emit("room:join", id);
+    };
     socket.connect();
-    socket.emit("room:join", id);
+    joinRoom();
+    socket.on("connect", joinRoom);
 
     function addEvent(event: LocalEvent) {
       setLocalEvents((prev) => [event, ...prev]);
@@ -152,7 +174,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
       mutateSession();
       addEvent({
         id: Date.now().toString(),
-        atSecond: data.elapsedSeconds,
+        atSecond: playedAt(data),
         title: "Início",
         subtitle: `Partida ${sessionRef.current?.currentMatch?.number ?? ""} começou`,
       });
@@ -182,7 +204,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
       mutateSession();
       addEvent({
         id: Date.now().toString(),
-        atSecond: data.elapsedSeconds,
+        atSecond: playedAt(data),
         title: scoringTeamName ? `Gol · ${scoringTeamName}` : "Gol",
         subtitle: "",
       });
@@ -194,7 +216,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
       mutateSession();
       addEvent({
         id: Date.now().toString(),
-        atSecond: data.elapsedSeconds,
+        atSecond: playedAt(data),
         title: "Gol anulado",
         subtitle: "",
         undone: true,
@@ -239,6 +261,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
     socket.on("room:finished", handleRoomFinished);
 
     return () => {
+      socket.off("connect", joinRoom);
       socket.off("match:started", handleStarted);
       socket.off("match:goal", handleGoal);
       socket.off("match:goal-undone", handleGoalUndone);

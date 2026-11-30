@@ -1,6 +1,15 @@
+import { Prisma } from "@prisma/client";
 import type { RoomMember } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import type { JoinRoomInput } from "@fut/shared";
+import {
+  autoPromoteWaitlist,
+  lockRoomRow,
+  placeMember,
+  renumberWaitlist,
+  roomTransaction,
+  type PlayRoleValue,
+} from "./capacity.js";
 
 function tryEmit(roomId: string, event: string, payload: unknown): void {
   import("../../socket.js")
@@ -9,6 +18,13 @@ function tryEmit(roomId: string, event: string, payload: unknown): void {
         getIo().to(`room:${roomId}`).emit(event, payload);
       } catch {}
     })
+    .catch(() => {});
+}
+
+/** Stops live events reaching a user who is no longer in the room (call after commit). */
+function evictUser(roomId: string, userId: string): void {
+  import("../../socket.js")
+    .then(({ evictFromRoomChannel }) => evictFromRoomChannel(roomId, userId))
     .catch(() => {});
 }
 
@@ -37,42 +53,84 @@ async function createAuditLog(
   });
 }
 
+/** Tells the room that waitlisted members were auto-promoted (call after commit). */
+function emitPromoted(roomId: string, memberIds: string[]): void {
+  if (memberIds.length === 0) return;
+  for (const memberId of memberIds) {
+    tryEmit(roomId, "member:updated", { memberId, status: "CONFIRMED" });
+  }
+  tryEmit(roomId, "waitlist:updated", { roomId });
+}
+
 // ── service functions ──────────────────────────────────────────────────────────
 
 /**
- * Regra 3 — Join a room as a PENDING member.
+ * Regra 3 — Join a room.
+ *
+ * With `requireApproval` (default) the member starts PENDING. Without it the member
+ * is placed right away: CONFIRMED when their role has a free slot, WAITLIST otherwise.
  */
 export async function joinRoom(
   userId: string,
   roomId: string,
   data: JoinRoomInput,
 ): Promise<RoomMember> {
-  const room = await prisma.room.findUnique({
-    where: { id: roomId },
-    select: { id: true, status: true },
-  });
+  try {
+    return await roomTransaction(async (tx) => {
+      await lockRoomRow(tx, roomId);
 
-  if (!room || room.status !== "OPEN") {
-    throw makeError("A sala não está aberta para novos membros.", 400, "ROOM_NOT_OPEN");
+      const room = await tx.room.findUnique({
+        where: { id: roomId },
+        select: { id: true, status: true, requireApproval: true },
+      });
+
+      if (!room || room.status !== "OPEN") {
+        throw makeError("A sala não está aberta para novos membros.", 400, "ROOM_NOT_OPEN");
+      }
+
+      const existing = await tx.roomMember.findFirst({
+        where: { roomId, userId },
+      });
+
+      // A pending request may switch role (field player <-> goalkeeper) by asking again.
+      if (existing && existing.status === "PENDING" && existing.playRole !== data.playRole) {
+        return tx.roomMember.update({ where: { id: existing.id }, data: { playRole: data.playRole } });
+      }
+
+      // Somebody who left, or whose request was declined, may ask again (same row, since
+      // (roomId, userId) is unique). Everyone else already has a place in the room.
+      const canAskAgain = existing && (existing.status === "LEFT" || existing.status === "REJECTED");
+      if (existing && !canAskAgain) {
+        throw makeError("Usuário já é membro desta sala.", 409, "ALREADY_MEMBER");
+      }
+
+      const placement = room.requireApproval
+        ? ({ status: "PENDING", waitlistPosition: null } as const)
+        : await placeMember(tx, roomId, data.playRole);
+
+      const fields = {
+        role: "PLAYER" as const,
+        playRole: data.playRole,
+        status: placement.status,
+        waitlistPosition: placement.waitlistPosition,
+        decidedAt: room.requireApproval ? null : new Date(),
+        decidedById: null,
+      };
+
+      if (existing) {
+        return tx.roomMember.update({
+          where: { id: existing.id },
+          data: { ...fields, requestedAt: new Date() },
+        });
+      }
+      return tx.roomMember.create({ data: { roomId, userId, ...fields } });
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw makeError("Usuário já é membro desta sala.", 409, "ALREADY_MEMBER");
+    }
+    throw err;
   }
-
-  const existing = await prisma.roomMember.findFirst({
-    where: { roomId, userId },
-  });
-
-  if (existing) {
-    throw makeError("Usuário já é membro desta sala.", 409, "ALREADY_MEMBER");
-  }
-
-  return prisma.roomMember.create({
-    data: {
-      roomId,
-      userId,
-      role: "PLAYER",
-      status: "PENDING",
-      playRole: data.playRole,
-    },
-  });
 }
 
 /**
@@ -101,20 +159,39 @@ export async function leaveRoom(userId: string, roomId: string): Promise<void> {
     );
   }
 
-  if (member.status === "PENDING" || member.status === "WAITLIST") {
-    await prisma.roomMember.delete({ where: { id: member.id } });
-  } else if (member.status === "CONFIRMED") {
-    await prisma.roomMember.update({
-      where: { id: member.id },
-      data: { status: "LEFT" },
-    });
-  } else {
+  if (
+    member.status !== "PENDING" &&
+    member.status !== "WAITLIST" &&
+    member.status !== "CONFIRMED"
+  ) {
     throw makeError(
       "Não é possível sair da sala no status atual do membro.",
       400,
       "MEMBER_NOT_LEAVABLE",
     );
   }
+
+  const promotedIds = await roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+
+    if (member.status === "PENDING" || member.status === "WAITLIST") {
+      await tx.roomMember.delete({ where: { id: member.id } });
+      if (member.status === "WAITLIST") {
+        await renumberWaitlist(tx, roomId, member.playRole as PlayRoleValue);
+      }
+      return [] as string[];
+    }
+
+    await tx.roomMember.update({
+      where: { id: member.id },
+      data: { status: "LEFT" },
+    });
+    // The freed slot goes to the head of the waitlist (when auto-promotion is on).
+    return autoPromoteWaitlist(tx, roomId, member.playRole as PlayRoleValue, userId);
+  });
+
+  evictUser(roomId, userId);
+  emitPromoted(roomId, promotedIds);
 }
 
 /**
@@ -128,8 +205,10 @@ export async function approveMember(
   roomId: string,
   memberId: string,
 ): Promise<RoomMember> {
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT 1 FROM "RoomMember" WHERE id = ${memberId} FOR UPDATE`;
+  return roomTransaction(async (tx) => {
+    // Room-level lock: serialises every approval/join/leave of this room, so two
+    // approvers can no longer both see "one slot left" and overbook it.
+    await lockRoomRow(tx, roomId);
 
     const locked = await tx.roomMember.findFirst({
       where: { id: memberId, roomId },
@@ -146,47 +225,28 @@ export async function approveMember(
 
     const room = await tx.room.findUnique({
       where: { id: roomId },
-      select: { lineSlots: true, goalkeeperSlots: true },
+      select: { status: true },
     });
 
     if (!room) {
       throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
     }
 
-    const slots =
-      locked.playRole === "GOALKEEPER" ? room.goalkeeperSlots : room.lineSlots;
-
-    const confirmedCount = await tx.roomMember.count({
-      where: {
-        roomId,
-        playRole: locked.playRole,
-        status: "CONFIRMED",
-      },
-    });
-
-    if (confirmedCount < slots) {
-      return tx.roomMember.update({
-        where: { id: memberId },
-        data: {
-          status: "CONFIRMED",
-          decidedAt: new Date(),
-          decidedById: _approverId,
-        },
-      });
+    if (room.status !== "OPEN" && room.status !== "LOCKED") {
+      throw makeError(
+        "Só é possível aprovar pedidos com a sala aberta ou travada.",
+        400,
+        "ROOM_NOT_OPEN",
+      );
     }
 
-    const aggregate = await tx.roomMember.aggregate({
-      where: { roomId, playRole: locked.playRole, status: "WAITLIST" },
-      _max: { waitlistPosition: true },
-    });
-
-    const nextPosition = (aggregate._max.waitlistPosition ?? 0) + 1;
+    const placement = await placeMember(tx, roomId, locked.playRole);
 
     return tx.roomMember.update({
       where: { id: memberId },
       data: {
-        status: "WAITLIST",
-        waitlistPosition: nextPosition,
+        status: placement.status,
+        waitlistPosition: placement.waitlistPosition,
         decidedAt: new Date(),
         decidedById: _approverId,
       },
@@ -450,23 +510,45 @@ export async function removeMember(
     throw makeError("Não é possível remover o organizador.", 403, "CANNOT_REMOVE_ORGANIZER");
   }
 
-  if (member.status === "PENDING" || member.status === "WAITLIST") {
-    await prisma.roomMember.delete({ where: { id: memberId } });
-  } else if (
-    member.room.status === "DRAWN" ||
-    member.room.status === "LIVE"
-  ) {
-    await prisma.roomMember.update({
-      where: { id: memberId },
-      data: { status: "REMOVED" },
+  // The route lets co-organizers through (they run the room), but only the organizer
+  // manages the co-organizers themselves.
+  if (member.role === "CO_ORGANIZER") {
+    const requester = await prisma.roomMember.findFirst({
+      where: { roomId, userId: _removerId },
+      select: { role: true },
     });
-    tryEmit(roomId, "member:updated", { memberId, status: "REMOVED" });
-  } else {
-    await prisma.roomMember.update({
-      where: { id: memberId },
-      data: { status: "LEFT" },
-    });
+    if (requester?.role !== "ORGANIZER") {
+      throw makeError("Apenas o organizador pode remover um co-organizador.", 403, "NOT_ORGANIZER");
+    }
   }
+
+  const playRole = member.playRole as PlayRoleValue;
+
+  const promotedIds = await roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+
+    if (member.status === "PENDING" || member.status === "WAITLIST") {
+      await tx.roomMember.delete({ where: { id: memberId } });
+      if (member.status === "WAITLIST") await renumberWaitlist(tx, roomId, playRole);
+      return [] as string[];
+    }
+
+    if (member.room.status === "DRAWN" || member.room.status === "LIVE") {
+      // After the draw vacancies are filled through the substitution flow, never automatically.
+      await tx.roomMember.update({ where: { id: memberId }, data: { status: "REMOVED" } });
+      tryEmit(roomId, "member:updated", { memberId, status: "REMOVED" });
+      return [] as string[];
+    }
+
+    await tx.roomMember.update({ where: { id: memberId }, data: { status: "LEFT" } });
+    if (member.status !== "CONFIRMED") return [] as string[];
+
+    // The freed slot goes to the head of the waitlist (when auto-promotion is on).
+    return autoPromoteWaitlist(tx, roomId, playRole, _removerId);
+  });
+
+  evictUser(roomId, member.userId);
+  emitPromoted(roomId, promotedIds);
 }
 
 /**

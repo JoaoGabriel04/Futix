@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { forwardedForHeader } from "@/lib/clientIp";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
@@ -14,6 +15,10 @@ async function proxy(request: NextRequest, pathSegments: string[]): Promise<Next
   if (ct) headers.set("content-type", ct);
   if (origin) headers.set("origin", origin);
   if (accessToken) headers.set("cookie", `access_token=${accessToken}`);
+  // Forward the real client IP so the API rate-limits per user, not per web server.
+  for (const [name, value] of Object.entries(forwardedForHeader(request))) {
+    headers.set(name, value);
+  }
 
   let body: BodyInit | null = null;
   if (request.method !== "GET" && request.method !== "HEAD") {

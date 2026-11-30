@@ -123,6 +123,42 @@ function makeMatch(overrides: Partial<{
 describe("startMatch — R22", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // nobody marked absent / removed / gone, unless a test says otherwise
+    prismaMock.roomMember.findMany.mockResolvedValue([]);
+  });
+
+  // QA: a NO_SHOW player kept coming back on court because the rosters were copied
+  // straight from the DrawTeam rows.
+  it("keeps absent, removed and departed players off the match rosters", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+    prismaMock.roomMember.findMany.mockResolvedValue([{ userId: PLAYER_A2 }, { userId: PLAYER_B1 }]);
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM_DRAWN);
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.draw.findFirst.mockResolvedValue(FAKE_DRAW);
+    prismaMock.match.count.mockResolvedValue(0);
+
+    const create = vi.fn().mockResolvedValue(makeMatch({ status: "LIVE" }));
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: typeof prismaMock) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        match: { ...prismaMock.match, create },
+        room: { ...prismaMock.room, update: vi.fn() },
+      } as unknown as typeof prismaMock),
+    );
+
+    await startMatch(USER_ORG, ROOM_ID);
+
+    expect(prismaMock.roomMember.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: ["NO_SHOW", "REMOVED", "LEFT"] } }),
+      }),
+    );
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        teamAPlayerIds: [PLAYER_A1],
+        teamBPlayerIds: [PLAYER_B2],
+      }),
+    });
   });
 
   // Test 1: NOT_ORGANIZER
@@ -575,6 +611,56 @@ describe("endMatch — R29", () => {
     expect(capturedData?.status).toBe("FINISHED");
     expect(capturedData?.endReason).toBe("MANUAL");
     expect(capturedData?.winnerTeamId).toBe(TEAM_A_ID);
+  });
+
+  // Regressão (QA): com jogadores sobrando o sorteio cria um DrawTeam "Sem time" com
+  // queuePosition = -1. O rodízio tratava esse time como fila real e o encerramento
+  // devolvia 500. Ele deve ser ignorado: 2 times em quadra e sem fila => rodízio NONE.
+  it("ends the match when the draw has a leftover 'Sem time' pseudo-team (queuePosition -1)", async () => {
+    const LEFTOVER_ID = "team-leftover";
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE", scoreA: 1, scoreB: 0 }));
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+
+    const rotationCreate = vi.fn().mockResolvedValue({});
+    const drawTeamUpdate = vi.fn().mockResolvedValue({});
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: typeof prismaMock) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        match: {
+          ...prismaMock.match,
+          update: vi.fn().mockResolvedValue(
+            makeMatch({ status: "FINISHED", scoreA: 1, scoreB: 0, endReason: "MANUAL", winnerTeamId: TEAM_A_ID, endedAt: new Date() }),
+          ),
+        },
+        rotation: { ...prismaMock.rotation, create: rotationCreate },
+        room: {
+          ...prismaMock.room,
+          findUnique: vi.fn().mockResolvedValue({ winnerRule: "MAX_2_WINS", maxStarsPerTeam: 3, ownerId: "owner-1" }),
+        },
+        draw: {
+          ...prismaMock.draw,
+          findFirst: vi.fn().mockResolvedValue({
+            teams: [
+              { id: TEAM_A_ID, playerIds: [PLAYER_A1, PLAYER_A2], queuePosition: null, consecutiveWins: 0 },
+              { id: TEAM_B_ID, playerIds: [PLAYER_B1, PLAYER_B2], queuePosition: null, consecutiveWins: 0 },
+              { id: LEFTOVER_ID, playerIds: ["player-left"], queuePosition: -1, consecutiveWins: 0 },
+            ],
+          }),
+        },
+        playerWeight: { ...prismaMock.playerWeight, findMany: vi.fn().mockResolvedValue([]) },
+        drawTeam: { ...prismaMock.drawTeam, update: drawTeamUpdate },
+      } as unknown as typeof prismaMock),
+    );
+
+    const result = await endMatch(USER_ORG, MATCH_ID);
+
+    expect(result.status).toBe("FINISHED");
+    expect(rotationCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ kind: "NONE" }) }),
+    );
+    // the leftover pseudo-team must keep its sentinel: never touched by the rotation
+    const touchedIds = drawTeamUpdate.mock.calls.map((c) => (c[0] as { where: { id: string } }).where.id);
+    expect(touchedIds).not.toContain(LEFTOVER_ID);
   });
 
   it("throws MATCH_FINISHED (409) when match is already finished", async () => {

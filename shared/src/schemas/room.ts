@@ -1,12 +1,18 @@
 import { z } from "zod";
 
+// Upper bounds keep absurd values (1e308, 99999999999999999999) out of the database and
+// out of the UI; a real racha never gets near them.
+const LINE_SLOTS_MAX = 100;
+const TEAM_SIZE_MAX = 25;
+const GOALKEEPER_SLOTS_MAX = 10;
+
 export const createRoomSchema = z.object({
-  title: z.string().min(1).max(100),
-  location: z.string().min(1).max(200),
+  title: z.string().trim().min(1).max(100),
+  location: z.string().trim().min(1).max(200),
   startsAt: z.string().datetime(),
-  lineSlots: z.number().int().min(2),
-  teamSize: z.number().int().min(1),
-  goalkeeperSlots: z.number().int().min(0),
+  lineSlots: z.number().int().min(2).max(LINE_SLOTS_MAX),
+  teamSize: z.number().int().min(1).max(TEAM_SIZE_MAX),
+  goalkeeperSlots: z.number().int().min(0).max(GOALKEEPER_SLOTS_MAX),
   requireApproval: z.boolean().default(true),
   playRole: z.enum(["LINE", "GOALKEEPER"]),
 });
@@ -14,12 +20,12 @@ export const createRoomSchema = z.object({
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 
 export const updateRoomSchema = z.object({
-  title: z.string().min(1).max(100).optional(),
-  location: z.string().min(1).max(200).optional(),
+  title: z.string().trim().min(1).max(100).optional(),
+  location: z.string().trim().min(1).max(200).optional(),
   startsAt: z.string().datetime().optional(),
-  lineSlots: z.number().int().min(2).optional(),
-  teamSize: z.number().int().min(1).optional(),
-  goalkeeperSlots: z.number().int().min(0).optional(),
+  lineSlots: z.number().int().min(2).max(LINE_SLOTS_MAX).optional(),
+  teamSize: z.number().int().min(1).max(TEAM_SIZE_MAX).optional(),
+  goalkeeperSlots: z.number().int().min(0).max(GOALKEEPER_SLOTS_MAX).optional(),
   requireApproval: z.boolean().optional(),
 });
 

@@ -14,7 +14,15 @@ const { prismaMock } = vi.hoisted(() => {
     playerWeight: { findMany: vi.fn() },
     rotation: { findFirst: vi.fn() },
     user: { findMany: vi.fn() },
+    memberAuditLog: { create: vi.fn() },
+    $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
   };
+
+  // updateRoom writes inside prisma.$transaction(async (tx) => ...): the mock doubles as tx.
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
+    fn(prismaMock),
+  );
 
   return { prismaMock };
 });
@@ -36,6 +44,7 @@ import {
   createRoom,
   countVacancies,
   listRooms,
+  getRoom,
   updateRoom,
   lockRoom,
   unlockRoom,
@@ -316,7 +325,7 @@ describe("updateRoom — Regra 11 validations", () => {
     prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
     prismaMock.room.findUnique.mockResolvedValue(roomWithMembers);
 
-    await expect(updateRoom("user-1", "room-1", { lineSlots: 2 })).rejects.toMatchObject({
+    await expect(updateRoom("user-1", "room-1", { lineSlots: 2, teamSize: 1 })).rejects.toMatchObject({
       code: "SLOTS_BELOW_CONFIRMED",
       status: 400,
     });
@@ -689,5 +698,159 @@ describe("getRoomSummary — R37", () => {
       { number: 1, scoreA: 2, scoreB: 1, teamAName: "Time A", teamBName: "Time B", endReason: "GOALS" },
       { number: 2, scoreA: 0, scoreB: 2, teamAName: "Time A", teamBName: "Time B", endReason: "TIME" },
     ]);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// getRoom — privacidade (telefone e elenco só para quem pode ver)
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("getRoom — privacy", () => {
+  const user = (id: string, phone: string | null) => ({
+    id,
+    name: `Nome ${id}`,
+    nickname: null,
+    avatarUrl: null,
+    preferredPosition: null,
+    phone,
+  });
+  const member = (
+    userId: string,
+    role: "ORGANIZER" | "CO_ORGANIZER" | "PLAYER",
+    status: string,
+    phone: string | null,
+  ) => ({
+    id: `m-${userId}`,
+    roomId: "room-1",
+    userId,
+    role,
+    status,
+    playRole: "LINE",
+    waitlistPosition: null,
+    user: user(userId, phone),
+  });
+
+  const ROOM = {
+    ...FAKE_ROOM,
+    ownerId: "org",
+    members: [
+      member("org", "ORGANIZER", "CONFIRMED", "(99) 90000-0001"),
+      member("co", "CO_ORGANIZER", "CONFIRMED", "(99) 90000-0002"),
+      member("p1", "PLAYER", "CONFIRMED", "(99) 90000-0003"),
+      member("wait", "PLAYER", "WAITLIST", "(99) 90000-0004"),
+      member("pend", "PLAYER", "PENDING", "(99) 90000-0005"),
+      member("rej", "PLAYER", "REJECTED", "(99) 90000-0006"),
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.room.findUnique.mockResolvedValue(ROOM);
+  });
+
+  const phones = (r: Awaited<ReturnType<typeof getRoom>>) =>
+    Object.fromEntries(r.members.map((m) => [m.userId, m.user.phone]));
+
+  it("outsider (no relation to the room): no phones, no pending/rejected requests", async () => {
+    const r = await getRoom("room-1", "stranger");
+
+    expect(r.members.map((m) => m.userId).sort()).toEqual(["co", "org", "p1", "wait"]);
+    expect(Object.values(phones(r)).every((p) => p === null)).toBe(true);
+    expect(r.myMember).toBeNull();
+  });
+
+  it("organizer: full roster (pending and rejected included) with every phone", async () => {
+    const r = await getRoom("room-1", "org");
+
+    expect(r.members).toHaveLength(6);
+    expect(phones(r)).toMatchObject({ p1: "(99) 90000-0003", pend: "(99) 90000-0005" });
+  });
+
+  it("co-organizer: same visibility as the organizer", async () => {
+    const r = await getRoom("room-1", "co");
+
+    expect(r.members).toHaveLength(6);
+    expect(phones(r).p1).toBe("(99) 90000-0003");
+  });
+
+  it("regular player: sees confirmed/waitlist, only the organizers' phones", async () => {
+    const r = await getRoom("room-1", "p1");
+
+    expect(r.members.map((m) => m.userId).sort()).toEqual(["co", "org", "p1", "wait"]);
+    expect(phones(r)).toEqual({
+      org: "(99) 90000-0001",
+      co: "(99) 90000-0002",
+      p1: "(99) 90000-0003", // own phone
+      wait: null,
+    });
+  });
+
+  it("pending requester keeps the organizer's phone (WhatsApp button) and their own record", async () => {
+    const r = await getRoom("room-1", "pend");
+
+    expect(r.myMember?.userId).toBe("pend");
+    expect(r.members.map((m) => m.userId)).toContain("pend");
+    expect(phones(r).org).toBe("(99) 90000-0001");
+    expect(phones(r).p1).toBeNull();
+    // other people's pending/rejected requests stay hidden
+    expect(r.members.map((m) => m.userId)).not.toContain("rej");
+  });
+
+  it("keeps the confirmed counters complete for everyone", async () => {
+    const r = await getRoom("room-1", "stranger");
+
+    expect(r.confirmedLine).toBe(3);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Formato da sala — dois times completos e máximos
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("room format validation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.room.create.mockResolvedValue(FAKE_ROOM);
+  });
+
+  it("createRoom rejects a team size that does not fit twice in the line slots", async () => {
+    await expect(
+      createRoom("user-1", { ...BASE_INPUT, lineSlots: 4, teamSize: 10 }),
+    ).rejects.toMatchObject({ code: "INVALID_TEAM_SIZE", status: 400 });
+    expect(prismaMock.room.create).not.toHaveBeenCalled();
+  });
+
+  it("createRoom accepts exactly two full teams", async () => {
+    await expect(createRoom("user-1", { ...BASE_INPUT, lineSlots: 8, teamSize: 4 })).resolves.toBeDefined();
+  });
+
+  it("createRoom rejects a goalkeeper organizer in a room without goalkeeper slots", async () => {
+    await expect(
+      createRoom("user-1", { ...BASE_INPUT, playRole: "GOALKEEPER", goalkeeperSlots: 0 }),
+    ).rejects.toMatchObject({ code: "INVALID_GOALKEEPER_SLOTS", status: 400 });
+  });
+
+  it("updateRoom checks the NEW team size against the CURRENT line slots", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "OPEN", teamSize: 4, members: [] });
+
+    await expect(updateRoom("user-1", "room-1", { teamSize: 10 })).rejects.toMatchObject({
+      code: "INVALID_TEAM_SIZE",
+    });
+  });
+
+  it("updateRoom rejects maxStarsPerTeam above the team size", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue({
+      ...FAKE_ROOM,
+      status: "OPEN",
+      teamSize: 4,
+      maxStarsPerTeam: 2,
+      members: [],
+    });
+
+    await expect(updateRoom("user-1", "room-1", {}, { maxStarsPerTeam: 9 })).rejects.toMatchObject({
+      code: "INVALID_MAX_STARS",
+    });
   });
 });

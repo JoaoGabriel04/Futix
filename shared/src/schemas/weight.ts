@@ -16,6 +16,8 @@ export const updateRoomRulesSchema = z.object({
     .optional(),
   winnerRule: winnerRuleSchema.optional(),
   maxStarsPerTeam: z.number().int().min(1).optional(),
+  // When on, a freed slot is filled by the head of the waitlist without the organizer calling them.
+  autoPromote: z.boolean().optional(),
 });
 export type UpdateRoomRulesInput = z.infer<typeof updateRoomRulesSchema>;
 

@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
+import { lockRoomRow, placeMember, roomTransaction, type PlayRoleValue } from "../members/capacity.js";
 
 // ── helpers ────────────────────────────────────────────────────────────────────
 
@@ -127,62 +128,92 @@ export async function getInvitePreview(token: string): Promise<InvitePreview> {
 export async function useInvite(
   token: string,
   userId: string,
+  playRole: PlayRoleValue = "LINE",
 ): Promise<{ roomId: string }> {
   const tokenHash = hashToken(token);
 
-  const invite = await prisma.invite.findUnique({ where: { tokenHash } });
-
-  if (!invite) {
-    throw makeError("Convite não encontrado.", 404, "INVITE_NOT_FOUND");
-  }
-
-  if (invite.expiresAt <= new Date()) {
-    throw makeError("Este convite expirou.", 410, "INVITE_EXPIRED");
-  }
-
-  if (invite.usedAt !== null) {
-    throw makeError("Este convite já foi utilizado.", 410, "INVITE_USED");
-  }
-
-  const existingMember = await prisma.roomMember.findFirst({
-    where: { roomId: invite.roomId, userId },
-  });
-
-  if (existingMember) {
-    throw makeError("Você já é membro desta sala.", 409, "ALREADY_MEMBER");
-  }
-
-  const room = await prisma.room.findUnique({
-    where: { id: invite.roomId },
-    select: { requireApproval: true },
-  });
-
-  if (!room) {
-    throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
-  }
-
   try {
-    await prisma.$transaction([
-      prisma.invite.update({
-        where: { id: invite.id },
+    return await roomTransaction(async (tx) => {
+      const invite = await tx.invite.findUnique({ where: { tokenHash } });
+
+      if (!invite) {
+        throw makeError("Convite não encontrado.", 404, "INVITE_NOT_FOUND");
+      }
+
+      if (invite.expiresAt <= new Date()) {
+        throw makeError("Este convite expirou.", 410, "INVITE_EXPIRED");
+      }
+
+      if (invite.usedAt !== null) {
+        throw makeError("Este convite já foi utilizado.", 410, "INVITE_USED");
+      }
+
+      // Serialise with every other slot-changing operation of this room.
+      await lockRoomRow(tx, invite.roomId);
+
+      // Single-use is enforced by the database, not by the read above: only one
+      // concurrent request can flip usedAt from NULL. Everything below runs in the
+      // same transaction, so a failure rolls the claim back and the invite is not burnt.
+      const claimed = await tx.invite.updateMany({
+        where: { id: invite.id, usedAt: null },
         data: { usedAt: new Date(), usedById: userId },
-      }),
-      prisma.roomMember.create({
-        data: {
-          roomId: invite.roomId,
-          userId,
-          role: "PLAYER",
-          playRole: "LINE",
-          status: room.requireApproval ? "PENDING" : "CONFIRMED",
-        },
-      }),
-    ]);
+      });
+      if (claimed.count === 0) {
+        throw makeError("Este convite já foi utilizado.", 410, "INVITE_USED");
+      }
+
+      const existingMember = await tx.roomMember.findFirst({
+        where: { roomId: invite.roomId, userId },
+      });
+      if (existingMember) {
+        throw makeError("Você já é membro desta sala.", 409, "ALREADY_MEMBER");
+      }
+
+      const room = await tx.room.findUnique({
+        where: { id: invite.roomId },
+        select: { requireApproval: true, status: true },
+      });
+      if (!room) {
+        throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
+      }
+      if (room.status !== "OPEN") {
+        throw makeError("A sala não está aberta para novos membros.", 400, "ROOM_NOT_OPEN");
+      }
+
+      if (room.requireApproval) {
+        await tx.roomMember.create({
+          data: {
+            roomId: invite.roomId,
+            userId,
+            role: "PLAYER",
+            playRole,
+            status: "PENDING",
+            invitedById: invite.createdById,
+          },
+        });
+      } else {
+        // No approval step: respect the slots (a full role means the waitlist).
+        const placement = await placeMember(tx, invite.roomId, playRole);
+        await tx.roomMember.create({
+          data: {
+            roomId: invite.roomId,
+            userId,
+            role: "PLAYER",
+            playRole,
+            status: placement.status,
+            waitlistPosition: placement.waitlistPosition,
+            decidedAt: new Date(),
+            invitedById: invite.createdById,
+          },
+        });
+      }
+
+      return { roomId: invite.roomId };
+    });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       throw makeError("Você já é membro desta sala.", 409, "ALREADY_MEMBER");
     }
     throw err;
   }
-
-  return { roomId: invite.roomId };
 }
