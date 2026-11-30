@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { PhoneMock } from "./PhoneMock";
 
-export function LandingHero() {
+export function LandingHero({ authenticated = false }: { authenticated?: boolean }) {
   return (
     <section className="relative flex flex-col overflow-hidden px-5 pb-10 pt-6 md:flex-row md:items-center md:gap-[var(--space-3xl)] md:px-[120px] md:pb-[72px] md:pt-14">
       {/* Decorative circle + glow — mobile */}
@@ -80,18 +80,29 @@ export function LandingHero() {
 
         {/* CTA buttons */}
         <div className="flex flex-col gap-3 md:flex-row md:gap-[var(--space-md)]">
-          <Link
-            href="/cadastro"
-            className="inline-flex w-full items-center justify-center rounded-[var(--radius-md)] bg-accent-default px-[var(--space-xl)] py-0 text-[15px] font-semibold leading-[52px] text-text-on-accent md:w-auto"
-          >
-            Criar conta grátis
-          </Link>
-          <Link
-            href="/entrar"
-            className="inline-flex w-full items-center justify-center rounded-[var(--radius-md)] border border-border-default bg-bg-raised px-[var(--space-xl)] py-0 text-[15px] font-semibold leading-[52px] text-text-primary md:w-auto"
-          >
-            Já tenho conta
-          </Link>
+          {authenticated ? (
+            <Link
+              href="/inicio"
+              className="inline-flex w-full items-center justify-center rounded-[var(--radius-md)] bg-accent-default px-[var(--space-xl)] py-0 text-[15px] font-semibold leading-[52px] text-text-on-accent md:w-auto"
+            >
+              Abrir o app
+            </Link>
+          ) : (
+            <>
+              <Link
+                href="/cadastro"
+                className="inline-flex w-full items-center justify-center rounded-[var(--radius-md)] bg-accent-default px-[var(--space-xl)] py-0 text-[15px] font-semibold leading-[52px] text-text-on-accent md:w-auto"
+              >
+                Criar conta grátis
+              </Link>
+              <Link
+                href="/entrar"
+                className="inline-flex w-full items-center justify-center rounded-[var(--radius-md)] border border-border-default bg-bg-raised px-[var(--space-xl)] py-0 text-[15px] font-semibold leading-[52px] text-text-primary md:w-auto"
+              >
+                Já tenho conta
+              </Link>
+            </>
+          )}
         </div>
 
         {/* Trust badges */}

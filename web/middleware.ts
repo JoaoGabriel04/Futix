@@ -3,6 +3,9 @@ import { type NextRequest, NextResponse } from "next/server";
 // Rotas de auth: bloqueadas para quem já está autenticado
 const AUTH_PATHS = ["/entrar", "/cadastro"];
 const PUBLIC_PATHS = ["/ui", "/auth/callback", "/api/auth", "/api/proxy"];
+// Páginas públicas de correspondência exata. A landing ("/") é aberta a todos:
+// não exige login nem redireciona quem já está autenticado.
+const PUBLIC_EXACT_PATHS = ["/", "/manifest.webmanifest", "/robots.txt", "/sitemap.xml"];
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -55,7 +58,8 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+  const isPublic =
+    PUBLIC_EXACT_PATHS.includes(pathname) || PUBLIC_PATHS.some((p) => pathname.startsWith(p));
   if (isPublic) return NextResponse.next();
 
   if (req.cookies.get("access_token")) return NextResponse.next();

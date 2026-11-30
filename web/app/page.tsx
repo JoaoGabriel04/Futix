@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { LandingNav } from "../components/landing/LandingNav";
 import { LandingHero } from "../components/landing/LandingHero";
 import { LandingSteps } from "../components/landing/LandingSteps";
@@ -28,14 +29,20 @@ export const metadata: Metadata = {
   },
 };
 
-export default function HomePage() {
+export default async function HomePage() {
+  // A landing é pública e nunca redireciona. Quem já tem sessão só vê "Abrir o app" no lugar
+  // de "Entrar"/"Criar conta" (que o middleware mandaria para /inicio de qualquer jeito).
+  const cookieStore = await cookies();
+  const authenticated =
+    cookieStore.has("access_token") || cookieStore.has("refresh_token");
+
   return (
     <div className="flex min-h-screen flex-col bg-bg-app">
-      <LandingNav />
-      <LandingHero />
+      <LandingNav authenticated={authenticated} />
+      <LandingHero authenticated={authenticated} />
       <LandingSteps />
       <LandingFeatures />
-      <LandingCta />
+      <LandingCta authenticated={authenticated} />
       <LandingFooter />
     </div>
   );
