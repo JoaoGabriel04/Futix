@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Hand, Info, Users } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { CommunityBadge } from "../../../../../components/domain/CommunityBadge";
 import { RoleCard } from "../../../../../components/domain/RoleCard";
 import { Button } from "../../../../../components/ui/Button";
 import { apiFetch } from "../../../../../lib/api";
@@ -21,6 +23,8 @@ export function EntrarPageClient({ id }: EntrarPageClientProps) {
   const [playRole, setPlayRole] = useState<"LINE" | "GOALKEEPER" | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // The room belongs to a community and this person is not in it (the server said so)
+  const [membersOnly, setMembersOnly] = useState(false);
 
   // This page is where a shared link lands. Somebody who already asked (or is already in) must not
   // be asked again: send them where their request/place is.
@@ -74,8 +78,12 @@ export function EntrarPageClient({ id }: EntrarPageClientProps) {
       });
       router.push(`/salas/${id}/pedido`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erro ao enviar pedido.";
-      toast.error(message);
+      if ((err as { code?: string }).code === "COMMUNITY_MEMBERS_ONLY") {
+        setMembersOnly(true);
+      } else {
+        const message = err instanceof Error ? err.message : "Erro ao enviar pedido.";
+        toast.error(message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -153,6 +161,25 @@ export function EntrarPageClient({ id }: EntrarPageClientProps) {
 
         {roleError && (
           <p className="text-caption-regular text-status-danger">{roleError}</p>
+        )}
+
+        {room?.community && (
+          <div className="flex flex-col gap-[var(--space-sm)] rounded-[var(--radius-md)] border border-border-default bg-bg-surface p-[var(--space-md)]">
+            <div className="flex flex-wrap items-center gap-[var(--space-sm)]">
+              <span className="text-caption-regular text-text-secondary">Sala oficial de</span>
+              <CommunityBadge name={room.community.name} slug={room.community.slug} verified={room.community.verified} compact />
+            </div>
+            <p className="text-caption-regular text-text-muted">
+              {membersOnly
+                ? "Você não faz parte desta comunidade. Entre nela para pedir vaga, ou peça um convite individual a um organizador."
+                : "Só membros da comunidade pedem vaga por este link. Quem é de fora entra por convite individual de um organizador."}
+            </p>
+            {membersOnly && (
+              <Link href={`/comunidades/${room.community.slug}`} className="text-caption-strong text-accent-default">
+                Ver a comunidade
+              </Link>
+            )}
+          </div>
         )}
 
         {/* Info box */}

@@ -16,6 +16,7 @@ import { ErrorState } from "../../../../components/ui/ErrorState";
 import { useRoom } from "../../../../hooks/useRoom";
 import type { RoomMemberSummary } from "../../../../hooks/useRoom";
 import { RoomClosedNotice } from "../../../../components/domain/RoomClosedNotice";
+import { CommunityBadge } from "../../../../components/domain/CommunityBadge";
 import { PastDateNotice } from "../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../hooks/useDraw";
@@ -257,6 +258,12 @@ export default function SalaPage() {
           )}
         </div>
 
+        {room.community && (
+          <div className="flex flex-wrap items-center gap-[var(--space-sm)]">
+            <span className="text-caption-regular text-text-secondary">Sala oficial de</span>
+            <CommunityBadge name={room.community.name} slug={room.community.slug} verified={room.community.verified} compact />
+          </div>
+        )}
         {room.status === "CANCELED" && <RoomClosedNotice title={room.title} />}
         <PastDateNotice
           startsAt={room.startsAt}

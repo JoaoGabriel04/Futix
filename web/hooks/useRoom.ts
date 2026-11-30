@@ -36,6 +36,8 @@ type RoomDetail = {
   winnerRule: string;
   maxStarsPerTeam: number;
   autoPromote: boolean;
+  communityEntry: "MEMBERS_ONLY" | "APPROVAL" | null;
+  community: { id: string; name: string; slug: string; verified: boolean } | null;
   myMember: RoomMemberSummary | null;
   members: RoomMemberSummary[];
 };

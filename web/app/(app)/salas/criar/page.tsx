@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -15,6 +15,7 @@ import { StepperRow } from "../../../../components/domain/StepperRow";
 import { RoleCard } from "../../../../components/domain/RoleCard";
 import { apiFetch } from "../../../../lib/api";
 import { useRooms } from "../../../../hooks/useRooms";
+import { useCommunities } from "../../../../hooks/useCommunities";
 
 const formSchema = z.object({
   title: z.string().min(1, "Título é obrigatório."),
@@ -28,6 +29,15 @@ type FormData = z.infer<typeof formSchema>;
 export default function CriarSalaPage() {
   const router = useRouter();
   const { mutate } = useRooms();
+  const { communities } = useCommunities();
+  // Where to create: "" = standalone room, or the id of a community where I am president/coordinator
+  const [communityId, setCommunityId] = useState("");
+  const staffCommunities = communities.filter((c) => c.myStatus === "ACTIVE" && c.myRole !== "MEMBER");
+
+  useEffect(() => {
+    const preset = new URLSearchParams(window.location.search).get("comunidade");
+    if (preset) setCommunityId(preset);
+  }, []);
 
   const [lineSlots, setLineSlots] = useState(16);
   const [teamSize, setTeamSize] = useState(4);
@@ -39,6 +49,7 @@ export default function CriarSalaPage() {
     register,
     handleSubmit,
     control,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(formSchema),
@@ -49,6 +60,9 @@ export default function CriarSalaPage() {
       requireApproval: true,
     },
   });
+
+  const approvalOn = watch("requireApproval");
+  const chosenCommunity = staffCommunities.find((c) => c.id === communityId);
 
   async function onSubmit(data: FormData) {
     if (!playRole) {
@@ -69,6 +83,9 @@ export default function CriarSalaPage() {
           goalkeeperSlots,
           requireApproval: data.requireApproval,
           playRole,
+          ...(chosenCommunity
+            ? { communityId: chosenCommunity.id, communityEntry: data.requireApproval ? "APPROVAL" : "MEMBERS_ONLY" }
+            : {}),
         }),
       });
       await mutate();
@@ -104,6 +121,28 @@ export default function CriarSalaPage() {
           {/* ── Coluna esquerda: Informações ── */}
           <div className="flex flex-col gap-[var(--space-lg)]">
             <span className="text-overline text-text-muted hidden lg:block">INFORMAÇÕES</span>
+
+            {staffCommunities.length > 0 && (
+              <div className="flex flex-col gap-[var(--space-sm)]">
+                <label htmlFor="criar-onde" className="text-caption-strong text-text-secondary">Onde criar</label>
+                <select
+                  id="criar-onde"
+                  value={chosenCommunity ? communityId : ""}
+                  onChange={(e) => setCommunityId(e.target.value)}
+                  className="h-[52px] w-full rounded-md border border-border-default bg-bg-surface px-[var(--space-lg)] text-body-regular text-text-primary outline-none focus:border-2 focus:border-accent-default"
+                >
+                  <option value="">Sala avulsa (só minha)</option>
+                  {staffCommunities.map((c) => (
+                    <option key={c.id} value={c.id}>Sala oficial de {c.name}</option>
+                  ))}
+                </select>
+                {chosenCommunity && (
+                  <p className="text-caption-regular text-text-muted">
+                    A sala fica marcada como oficial da comunidade, e quem é de fora só entra por convite individual.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-col gap-[var(--space-xs)]">
               <Input
@@ -184,7 +223,11 @@ export default function CriarSalaPage() {
               <div className="flex flex-col gap-[var(--space-xs)]">
                 <span className="text-body-strong text-text-primary">Aprovação obrigatória</span>
                 <span className="text-caption-regular text-text-secondary">
-                  Novos jogadores precisam de aprovação
+                  {chosenCommunity
+                    ? approvalOn
+                      ? "Cada pedido de membro precisa ser aprovado"
+                      : "Membros da comunidade entram direto"
+                    : "Novos jogadores precisam de aprovação"}
                 </span>
               </div>
               <Controller
