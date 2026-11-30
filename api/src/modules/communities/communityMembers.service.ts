@@ -97,7 +97,8 @@ export async function leaveCommunity(userId: string, slug: string): Promise<void
     throw makeError("Transfira a presidência para outro membro antes de sair.", 400, "PRESIDENT_MUST_TRANSFER");
   }
   await prisma.communityMember.updateMany({
-    where: { communityId: community.id, userId, status: { in: ["ACTIVE", "PENDING"] } },
+    // never a row that holds the PRESIDENT role: a transfer racing with this leave must not strand the role
+    where: { communityId: community.id, userId, status: { in: ["ACTIVE", "PENDING"] }, role: { not: "PRESIDENT" } },
     data: { status: "LEFT", decidedAt: new Date() },
   });
 }
@@ -115,7 +116,7 @@ export async function removeCommunityMember(actorId: string, slug: string, targe
     throw makeError("Coordenadores só podem remover membros comuns.", 403, "NOT_ALLOWED");
   }
   await prisma.communityMember.updateMany({
-    where: { communityId: community.id, userId: targetUserId, status: "ACTIVE" },
+    where: { communityId: community.id, userId: targetUserId, status: "ACTIVE", role: { not: "PRESIDENT" } },
     data: { status: "REMOVED", decidedAt: new Date(), decidedById: actorId },
   });
 }
@@ -148,16 +149,25 @@ export async function transferPresidency(actorId: string, slug: string, targetUs
   if (targetUserId === actorId || !target || target.status !== "ACTIVE") {
     throw makeError("Escolha outro membro ativo para assumir a presidência.", 400, "INVALID_TARGET");
   }
-  await prisma.$transaction([
-    prisma.communityMember.update({
-      where: { communityId_userId: { communityId: community.id, userId: targetUserId } },
-      data: { role: "PRESIDENT" },
-    }),
-    prisma.communityMember.update({
-      where: { communityId_userId: { communityId: community.id, userId: actorId } },
+  // Conditional writes inside one transaction: the president must still be the president and the
+  // target still active, otherwise (double click, concurrent transfer, target left) nothing changes.
+  // Demote first, promote second: the partial unique index allows one active president at a time.
+  await prisma.$transaction(async (tx) => {
+    const demoted = await tx.communityMember.updateMany({
+      where: { communityId: community.id, userId: actorId, role: "PRESIDENT", status: "ACTIVE" },
       data: { role: "COORDINATOR" },
-    }),
-  ]);
+    });
+    if (demoted.count !== 1) {
+      throw makeError("A presidência já foi alterada. Atualize a tela.", 409, "TRANSFER_CONFLICT");
+    }
+    const promoted = await tx.communityMember.updateMany({
+      where: { communityId: community.id, userId: targetUserId, status: "ACTIVE" },
+      data: { role: "PRESIDENT" },
+    });
+    if (promoted.count !== 1) {
+      throw makeError("Essa pessoa não está mais ativa na comunidade.", 409, "TRANSFER_CONFLICT");
+    }
+  });
 }
 
 export async function listRequests(actorId: string, slug: string) {

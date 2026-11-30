@@ -11,6 +11,11 @@ describe("slugify", () => {
   it("throws when nothing usable is left", () => {
     expect(() => slugify("😀😀")).toThrow(/letras ou números/);
   });
+  it("never returns a word that is also a fixed page (criar, gerenciar)", () => {
+    expect(slugify("Criar")).not.toBe("criar");
+    expect(slugify("Gerenciar")).not.toBe("gerenciar");
+    expect(slugify("Criar")).toBe("criar-comunidade");
+  });
   it("never ends or starts with a hyphen and is at most 50 chars", () => {
     const s = slugify(`${"a".repeat(49)} bbb`);
     expect(s.length).toBeLessThanOrEqual(50);

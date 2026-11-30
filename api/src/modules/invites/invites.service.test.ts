@@ -6,7 +6,7 @@ const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
     invite: { findUnique: vi.fn(), updateMany: vi.fn() },
     room: { findUnique: vi.fn() },
-    roomMember: { findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), aggregate: vi.fn() },
+    roomMember: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), count: vi.fn(), aggregate: vi.fn() },
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
   };
@@ -150,6 +150,18 @@ describe("useInvite — joins respect room rules", () => {
     prismaMock.room.findUnique.mockResolvedValue(openRoom({ status: "LOCKED" }));
 
     await expect(useInvite("token", "user-1")).rejects.toMatchObject({ code: "ROOM_NOT_OPEN", status: 400 });
+    expect(prismaMock.roomMember.create).not.toHaveBeenCalled();
+  });
+
+  it("someone who LEFT or was REJECTED can use a new invite: their old row is reused (no unique violation)", async () => {
+    for (const status of ["LEFT", "REJECTED"]) {
+      prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+      prismaMock.room.findUnique.mockResolvedValue(openRoom({ requireApproval: true }));
+      prismaMock.roomMember.findFirst.mockResolvedValue({ id: "old", status });
+      prismaMock.roomMember.update.mockResolvedValue({ id: "old", playRole: "LINE", status: "PENDING" });
+      await expect(useInvite("token", "user-1")).resolves.toEqual({ roomId: "room-1", status: "PENDING" });
+      expect(prismaMock.roomMember.update.mock.calls.at(-1)![0]).toMatchObject({ where: { id: "old" } });
+    }
     expect(prismaMock.roomMember.create).not.toHaveBeenCalled();
   });
 

@@ -9,6 +9,7 @@ const { prismaMock } = vi.hoisted(() => ({
     $transaction: vi.fn(),
   },
 }));
+
 vi.mock("../../lib/prisma.js", () => ({ prisma: prismaMock }));
 
 import {
@@ -32,7 +33,7 @@ beforeEach(() => {
   prismaMock.communityMember.create.mockResolvedValue({});
   prismaMock.communityMember.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.communityMember.update.mockResolvedValue({});
-  prismaMock.$transaction.mockResolvedValue([]);
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
 });
 
 describe("joinCommunity", () => {
@@ -143,12 +144,35 @@ describe("setCoordinator", () => {
 });
 
 describe("transferPresidency", () => {
-  it("swaps roles in one transaction: target PRESIDENT, old president COORDINATOR", async () => {
+  it("swaps roles in one transaction with conditional updates: demote the president first, then promote the target", async () => {
     members({ p: mem("p", "PRESIDENT"), m: mem("m", "MEMBER") });
     await transferPresidency("p", "fut", "m");
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    const roles = prismaMock.communityMember.update.mock.calls.map((c) => c[0].data.role).sort();
-    expect(roles).toEqual(["COORDINATOR", "PRESIDENT"]);
+    const calls = prismaMock.communityMember.updateMany.mock.calls.map((c) => c[0]);
+    expect(calls[0]).toMatchObject({ where: { userId: "p", role: "PRESIDENT", status: "ACTIVE" }, data: { role: "COORDINATOR" } });
+    expect(calls[1]).toMatchObject({ where: { userId: "m", status: "ACTIVE" }, data: { role: "PRESIDENT" } });
+  });
+
+  it("a concurrent transfer that already demoted the president fails instead of creating two presidents", async () => {
+    members({ p: mem("p", "PRESIDENT"), m: mem("m", "MEMBER") });
+    prismaMock.communityMember.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(transferPresidency("p", "fut", "m")).rejects.toMatchObject({ code: "TRANSFER_CONFLICT" });
+    expect(prismaMock.communityMember.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("if the target left meanwhile (promotion matches nothing) the transfer fails and rolls back", async () => {
+    members({ p: mem("p", "PRESIDENT"), m: mem("m", "MEMBER") });
+    prismaMock.communityMember.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(transferPresidency("p", "fut", "m")).rejects.toMatchObject({ code: "TRANSFER_CONFLICT" });
+  });
+
+  it("leave and remove never touch a row that holds the PRESIDENT role", async () => {
+    members({ u1: mem("u1", "MEMBER"), c: mem("c", "COORDINATOR"), m: mem("m", "MEMBER") });
+    await leaveCommunity("u1", "fut");
+    await removeCommunityMember("c", "fut", "m");
+    for (const call of prismaMock.communityMember.updateMany.mock.calls) {
+      expect(call[0].where.role).toEqual({ not: "PRESIDENT" });
+    }
   });
   it("target must be an active member and not the president", async () => {
     members({ p: mem("p", "PRESIDENT"), x: mem("x", "MEMBER", "PENDING") });

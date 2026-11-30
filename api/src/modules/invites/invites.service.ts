@@ -168,7 +168,9 @@ export async function useInvite(
       const existingMember = await tx.roomMember.findFirst({
         where: { roomId: invite.roomId, userId },
       });
-      if (existingMember) {
+      // Somebody who left or was rejected may come back with a new invite (same row: (roomId, userId) is unique)
+      const canComeBack = existingMember && (existingMember.status === "LEFT" || existingMember.status === "REJECTED");
+      if (existingMember && !canComeBack) {
         throw makeError("Você já é membro desta sala.", 409, "ALREADY_MEMBER");
       }
 
@@ -184,31 +186,17 @@ export async function useInvite(
       }
 
       if (room.requireApproval) {
-        joined = await tx.roomMember.create({
-          data: {
-            roomId: invite.roomId,
-            userId,
-            role: "PLAYER",
-            playRole,
-            status: "PENDING",
-            invitedById: invite.createdById,
-          },
-        });
+        const pendingFields = { role: "PLAYER" as const, playRole, status: "PENDING" as const, waitlistPosition: null, decidedAt: null, decidedById: null, invitedById: invite.createdById };
+        joined = existingMember
+          ? await tx.roomMember.update({ where: { id: existingMember.id }, data: { ...pendingFields, requestedAt: new Date() } })
+          : await tx.roomMember.create({ data: { roomId: invite.roomId, userId, ...pendingFields } });
       } else {
         // No approval step: respect the slots (a full role means the waitlist).
         const placement = await placeMember(tx, invite.roomId, playRole);
-        joined = await tx.roomMember.create({
-          data: {
-            roomId: invite.roomId,
-            userId,
-            role: "PLAYER",
-            playRole,
-            status: placement.status,
-            waitlistPosition: placement.waitlistPosition,
-            decidedAt: new Date(),
-            invitedById: invite.createdById,
-          },
-        });
+        const placedFields = { role: "PLAYER" as const, playRole, status: placement.status, waitlistPosition: placement.waitlistPosition, decidedAt: new Date(), decidedById: null, invitedById: invite.createdById };
+        joined = existingMember
+          ? await tx.roomMember.update({ where: { id: existingMember.id }, data: { ...placedFields, requestedAt: new Date() } })
+          : await tx.roomMember.create({ data: { roomId: invite.roomId, userId, ...placedFields } });
       }
 
       return { roomId: invite.roomId };
