@@ -15,6 +15,7 @@ import { EmptyState } from "../../../../components/ui/EmptyState";
 import { ErrorState } from "../../../../components/ui/ErrorState";
 import { useRoom } from "../../../../hooks/useRoom";
 import type { RoomMemberSummary } from "../../../../hooks/useRoom";
+import { RoomClosedNotice } from "../../../../components/domain/RoomClosedNotice";
 import { PastDateNotice } from "../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../hooks/useDraw";
@@ -256,6 +257,7 @@ export default function SalaPage() {
           )}
         </div>
 
+        {room.status === "CANCELED" && <RoomClosedNotice title={room.title} />}
         <PastDateNotice
           startsAt={room.startsAt}
           status={room.status}
@@ -459,7 +461,7 @@ export default function SalaPage() {
       
 
       {/* Footer — org/co-org: "Gerenciar sala" + "Convidar amigo" */}
-      {isOrgOrCoOrg && (
+      {isOrgOrCoOrg && room.status !== "CANCELED" && (
         <div className="border-t border-border-default bg-bg-app px-[var(--space-lg)] py-[var(--space-lg)] flex flex-col gap-[var(--space-md)]">
           <Button
             variant="Primary"

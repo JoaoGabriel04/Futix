@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import * as RadixSwitch from "@radix-ui/react-switch";
 import { toast } from "sonner";
+import { RoomClosedNotice } from "../../../../../components/domain/RoomClosedNotice";
+import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
+import { keys } from "../../../../../lib/keys";
+import { mutate as globalMutate } from "swr";
 import { Button } from "../../../../../components/ui/Button";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
 import { PastDateNotice } from "../../../../../components/domain/PastDateNotice";
@@ -54,6 +58,7 @@ export function AjustesClient({ id }: AjustesClientProps) {
 
   // Loading state por ação
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
+  const [showCancel, setShowCancel] = useState(false);
 
   if (isLoading) {
     return (
@@ -153,19 +158,19 @@ export function AjustesClient({ id }: AjustesClientProps) {
   }
 
   function handleCancel() {
-    toast.warning("Tem certeza que deseja cancelar a sala? Essa ação não pode ser desfeita.", {
-      action: { label: "Cancelar sala", onClick: () => { void executeCancel(); } },
-      cancel: { label: "Manter sala", onClick: () => {} },
-      duration: 10000,
-      id: "confirm-cancel",
-    });
+    setShowCancel(true);
   }
 
   async function executeCancel() {
     setLoadingAction("cancel");
     try {
       await apiFetch(`/rooms/${id}/cancel`, { method: "POST" });
+      setShowCancel(false);
+      toast.success("Sala cancelada.");
+      void globalMutate(keys.rooms);
       router.push("/inicio");
+    } catch (e) {
+      toast.error((e as Error).message);
     } finally {
       setLoadingAction(null);
     }
@@ -235,6 +240,7 @@ export function AjustesClient({ id }: AjustesClientProps) {
         <h1 className="text-heading-h2 text-text-primary flex-1 truncate">Ajustes da sala</h1>
       </div>
 
+      {room.status === "CANCELED" && <RoomClosedNotice title={room.title} />}
       <PastDateNotice startsAt={room.startsAt} status={room.status} />
 
       {/* Seção 0 — Dados da sala (só quando OPEN) */}
@@ -469,6 +475,17 @@ export function AjustesClient({ id }: AjustesClientProps) {
           )}
         </section>
       )}
+      <ConfirmSheet
+        open={showCancel}
+        onClose={() => setShowCancel(false)}
+        title="Cancelar a sala?"
+        description="Os jogadores deixam de poder pedir entrada e a sala fica marcada como cancelada. Isso não pode ser desfeito."
+        confirmLabel="Sim, cancelar sala"
+        cancelLabel="Manter sala"
+        loading={loadingAction === "cancel"}
+        loadingLabel="Cancelando..."
+        onConfirm={() => void executeCancel()}
+      />
     </div>
   );
 }

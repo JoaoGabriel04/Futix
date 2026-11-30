@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Info, MoreVertical, Trash2, Users, UserX } from "lucide-react";
+import { RoomClosedNotice } from "../../../../../components/domain/RoomClosedNotice";
+import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
+import { keys } from "../../../../../lib/keys";
+import { mutate as globalMutate } from "swr";
 import { PastDateNotice } from "../../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../../hooks/useDraw";
@@ -90,9 +94,11 @@ export function GestaoClient({ id }: GestaoClientProps) {
   const [copied, setCopied] = useState(false);
   const [loadingFinish, setLoadingFinish] = useState(false);
   const [loadingDelete, setLoadingDelete] = useState(false);
+  const [showCancel, setShowCancel] = useState(false);
 
   if (isLoading) return <GestaoLoading />;
   if (!room) return <ErrorState message="Sala não encontrada." onRetry={() => mutate()} />;
+  if (room.status === "CANCELED") return <RoomClosedNotice variant="page" title={room.title} />;
 
   const pending = room.members.filter((m) => m.status === "PENDING");
   const confirmed = room.members.filter(
@@ -368,27 +374,20 @@ export function GestaoClient({ id }: GestaoClientProps) {
   }
 
   function handleCancel() {
-    toast.warning(
-      "Tem certeza que deseja cancelar a sala? Essa ação não pode ser desfeita.",
-      {
-        action: {
-          label: "Cancelar sala",
-          onClick: () => {
-            void executeCancel();
-          },
-        },
-        cancel: { label: "Manter sala", onClick: () => {} },
-        duration: 10000,
-        id: "confirm-cancel",
-      },
-    );
+    setShowCancel(true);
   }
 
   async function executeCancel() {
     setSettingsLoading("cancel");
     try {
       await apiFetch(`/rooms/${id}/cancel`, { method: "POST" });
+      setShowCancel(false);
+      toast.success("Sala cancelada.");
+      void globalMutate(keys.rooms); // the home list must not keep showing it
       router.push("/inicio");
+    } catch (e) {
+      // e.g. a match is in progress: tell the organizer why instead of doing nothing
+      toast.error((e as Error).message);
     } finally {
       setSettingsLoading(null);
     }
@@ -1885,6 +1884,17 @@ export function GestaoClient({ id }: GestaoClientProps) {
           );
         })()}
       </BottomSheet>
+      <ConfirmSheet
+        open={showCancel}
+        onClose={() => setShowCancel(false)}
+        title="Cancelar a sala?"
+        description="Os jogadores deixam de poder pedir entrada e a sala fica marcada como cancelada. Isso não pode ser desfeito."
+        confirmLabel="Sim, cancelar sala"
+        cancelLabel="Manter sala"
+        loading={settingsLoading === "cancel"}
+        loadingLabel="Cancelando..."
+        onConfirm={() => void executeCancel()}
+      />
     </div>
   );
 }
