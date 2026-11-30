@@ -4,6 +4,7 @@ import { createApp } from "./app.js";
 import { env } from "./env.js";
 import { createSocketServer, setIo } from "./socket.js";
 import { prisma } from "./lib/prisma.js";
+import { ensureAdminAccount } from "./modules/admin/ensureAdmin.js";
 import { _expireMatch, scheduleMatchTimer } from "./modules/matches/matches.service.js";
 
 const logger = pino(
@@ -56,8 +57,9 @@ function startListening(retriesLeft = 3) {
   httpServer.listen(env.PORT);
 }
 
-void recoverLiveMatches()
-  .catch((err) => logger.warn({ err }, "recoverLiveMatches failed — starting without recovery"))
+void ensureAdminAccount({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD }, logger)
+  .then(() => recoverLiveMatches())
+  .catch((err) => logger.warn({ err }, "startup tasks failed — starting anyway"))
   .finally(() => startListening());
 
 process.on("SIGTERM", () => {

@@ -25,6 +25,10 @@ const envSchema = z
       (v) => (typeof v === "string" ? v.trim() || undefined : v),
       z.coerce.number().int().min(0).max(5).optional(),
     ),
+    // Used only to create the administrator account at startup when none exists (see ensureAdmin.ts).
+    // The password is never stored in the repository: set it in the host environment (Render).
+    ADMIN_EMAIL: z.preprocess((v) => (typeof v === "string" ? v.trim() || undefined : v), z.string().optional()),
+    ADMIN_PASSWORD: z.preprocess((v) => (typeof v === "string" ? v.trim() || undefined : v), z.string().optional()),
     JWT_EXPIRES_IN: z.string().default("15m"),
     REFRESH_EXPIRES_IN: z.string().default("30d"),
     WEB_URL: z.string().url(),
