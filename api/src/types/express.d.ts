@@ -7,6 +7,8 @@ declare namespace Express {
   }
   interface Request {
     userId: string;
+    /** Read from the database by requireAuth on every request */
+    isAdmin?: boolean;
     memberRole?: string;
     /** Set by the OAuth link pre-middleware when ?link=1 flow is detected */
     linkUserId?: string;

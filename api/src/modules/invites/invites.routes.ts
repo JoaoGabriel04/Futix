@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import rateLimit from "express-rate-limit";
 import { clientIp } from "../../lib/clientIp.js";
 import { requireAuth } from "../../middlewares/auth.js";
+import { blockAdminAccount } from "../../middlewares/admin.js";
 import { requireOrganizerRole } from "../../middlewares/roomRole.js";
 import {
   handleCreateInvite,
@@ -31,6 +32,6 @@ const router: IRouter = Router();
 
 router.post("/rooms/:id/invites", createInviteLimiter, requireAuth, requireOrganizerRole, handleCreateInvite);
 router.get("/invites/:token", requireAuth, handleGetInvitePreview);
-router.post("/invites/:token/use", useInviteLimiter, requireAuth, handleUseInvite);
+router.post("/invites/:token/use", useInviteLimiter, requireAuth, blockAdminAccount, handleUseInvite);
 
 export { router as invitesRouter };

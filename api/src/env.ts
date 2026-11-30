@@ -25,12 +25,6 @@ const envSchema = z
       (v) => (typeof v === "string" ? v.trim() || undefined : v),
       z.coerce.number().int().min(0).max(5).optional(),
     ),
-    // Futix administrators: user ids, comma separated. Ids (not e-mails): an e-mail from a password
-    // sign-up is not verified. Empty means nobody is admin.
-    ADMIN_USER_IDS: z.preprocess(
-      (v) => (typeof v === "string" ? v.trim() || undefined : v),
-      z.string().optional(),
-    ),
     JWT_EXPIRES_IN: z.string().default("15m"),
     REFRESH_EXPIRES_IN: z.string().default("30d"),
     WEB_URL: z.string().url(),

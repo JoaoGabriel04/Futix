@@ -31,7 +31,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
   prisma.user
     .findUnique({
       where: { id: userId },
-      select: { id: true, sessionVersion: true },
+      select: { id: true, sessionVersion: true, isAdmin: true },
     })
     .then((user) => {
       if (user === null) {
@@ -52,6 +52,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
       }
 
       req.userId = userId;
+      req.isAdmin = user.isAdmin;
       next();
     })
     .catch(next);

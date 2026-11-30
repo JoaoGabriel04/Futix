@@ -119,6 +119,8 @@ model User {
   passwordHash         String?
   avatarPublicId       String?
   sessionVersion       Int               @default(0)
+  // The single Futix administrator account. Never set by any route: only scripts/create-admin.ts.
+  isAdmin              Boolean           @default(false)
 
   @@unique([provider, providerId])
   @@index([email])

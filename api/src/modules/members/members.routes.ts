@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import rateLimit from "express-rate-limit";
 import { clientIp } from "../../lib/clientIp.js";
 import { requireAuth } from "../../middlewares/auth.js";
+import { blockAdminAccount } from "../../middlewares/admin.js";
 import { requireOrganizerRole } from "../../middlewares/roomRole.js";
 import {
   handleJoin,
@@ -27,7 +28,7 @@ const joinLimiter = rateLimit({
 
 const router: IRouter = Router();
 
-router.post("/:id/join", joinLimiter, requireAuth, handleJoin);
+router.post("/:id/join", joinLimiter, requireAuth, blockAdminAccount, handleJoin);
 router.delete("/:id/join", requireAuth, handleLeave);
 
 router.post("/:id/members/:memberId/approve", requireAuth, requireOrganizerRole, handleApprove);

@@ -48,6 +48,13 @@ export class EmailInUseOtherMethodError extends Error {
  * user that does NOT yet have this specific AuthIdentity (prevents account
  * takeover via social login with a known e-mail).
  */
+function adminAccountError(): Error & { status: number; code: string } {
+  const error = new Error("A conta de administrador entra só com e-mail e senha.") as Error & { status: number; code: string };
+  error.status = 403;
+  error.code = "ADMIN_ACCOUNT_RESTRICTED";
+  return error;
+}
+
 export async function resolveOAuthIdentity(
   provider: AuthProvider,
   providerId: string,
@@ -60,6 +67,7 @@ export async function resolveOAuthIdentity(
   });
 
   if (identity !== null) {
+    if (identity.user.isAdmin) throw adminAccountError();
     // Happy path: returning user with this social login
     return { user: identity.user, isNew: false };
   }
@@ -72,6 +80,8 @@ export async function resolveOAuthIdentity(
     });
 
     if (existingUser !== null) {
+      // The administrator signs in with e-mail and password only: never link a social login to it
+      if (existingUser.isAdmin) throw adminAccountError();
       if (existingUser.authIdentities.length > 0) {
         // Race condition: identity was created between our two queries — treat as success
         return { user: existingUser, isNew: false };
