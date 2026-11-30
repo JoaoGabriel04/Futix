@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { DateTimeField } from "../../../../components/ui/DateTimeField";
 import { ArrowLeft, Hand, Users } from "lucide-react";
 import * as RadixSwitch from "@radix-ui/react-switch";
 import { Button } from "../../../../components/ui/Button";
@@ -135,12 +136,12 @@ export default function CriarSalaPage() {
               >
                 Data e hora
               </label>
-              <input
-                id="input-starts-at"
-                type="datetime-local"
-                aria-invalid={!!errors.startsAt}
-                className="bg-bg-surface h-[52px] w-full px-[var(--space-lg)] rounded-md border border-border-default text-body-regular text-text-primary placeholder:text-text-muted outline-none focus:border-2 focus:border-accent-default"
-                {...register("startsAt")}
+              <Controller
+                control={control}
+                name="startsAt"
+                render={({ field }) => (
+                  <DateTimeField id="input-starts-at" value={field.value} onChange={field.onChange} invalid={!!errors.startsAt} />
+                )}
               />
               {errors.startsAt && (
                 <p className="text-caption-regular text-status-danger">{errors.startsAt.message}</p>

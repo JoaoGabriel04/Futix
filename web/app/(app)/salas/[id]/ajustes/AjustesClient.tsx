@@ -9,6 +9,7 @@ import { RoomClosedNotice } from "../../../../../components/domain/RoomClosedNot
 import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
 import { keys } from "../../../../../lib/keys";
 import { mutate as globalMutate } from "swr";
+import { DateTimeField } from "../../../../../components/ui/DateTimeField";
 import { Button } from "../../../../../components/ui/Button";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
 import { PastDateNotice } from "../../../../../components/domain/PastDateNotice";
@@ -257,7 +258,7 @@ export function AjustesClient({ id }: AjustesClientProps) {
           </div>
           <div className="flex flex-col gap-[var(--space-xs)]">
             <label htmlFor="ajuste-data" className="text-caption-strong text-text-secondary">Data e hora</label>
-            <input id="ajuste-data" type="datetime-local" className={fieldClass} value={currentStartsAt} onChange={(e) => setRoomStartsAt(e.target.value)} />
+            <DateTimeField id="ajuste-data" value={currentStartsAt} onChange={setRoomStartsAt} />
           </div>
           <Button variant="Primary" size="Large" onClick={handleSaveDados} disabled={loadingAction === "dados"}>
             {loadingAction === "dados" ? "Salvando..." : "Salvar dados"}
