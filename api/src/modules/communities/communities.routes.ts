@@ -5,6 +5,7 @@ import {
   addCoordinatorHandler,
   approveRequestHandler,
   archiveCommunityHandler,
+  communityStatsHandler,
   createCommunityHandler,
   getCommunityHandler,
   joinCommunityHandler,
@@ -27,6 +28,7 @@ router.get("/communities/:slug", requireAuth, getCommunityHandler);
 router.patch("/communities/:slug", ...write, updateCommunityHandler);
 router.delete("/communities/:slug", ...write, archiveCommunityHandler);
 
+router.get("/communities/:slug/stats", requireAuth, communityStatsHandler);
 router.post("/communities/:slug/join", ...write, joinCommunityHandler);
 router.post("/communities/:slug/leave", ...write, leaveCommunityHandler);
 router.get("/communities/:slug/requests", requireAuth, listRequestsHandler);

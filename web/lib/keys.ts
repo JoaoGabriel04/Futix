@@ -10,5 +10,6 @@ export const keys = {
   summary: (id: string) => `/rooms/${id}/summary`,
   communities: "/communities",
   community: (slug: string) => `/communities/${slug}`,
+  communityStats: (slug: string) => `/communities/${slug}/stats`,
   communityRequests: (slug: string) => `/communities/${slug}/requests`,
 } as const;

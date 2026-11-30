@@ -14,6 +14,7 @@ vi.mock("./communityMembers.service.js", () => ({
   removeCommunityMember: vi.fn(), setCoordinator: vi.fn(), transferPresidency: vi.fn(),
 }));
 
+vi.mock("./communityStats.service.js", () => ({ getCommunityStats: vi.fn() }));
 import { createCommunityHandler } from "./communities.controller.js";
 
 function call(body: unknown) {

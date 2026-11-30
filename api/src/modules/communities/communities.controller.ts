@@ -16,6 +16,7 @@ import {
   setCoordinator,
   transferPresidency,
 } from "./communityMembers.service.js";
+import { getCommunityStats } from "./communityStats.service.js";
 
 function param(req: Request, name: string): string {
   const value = req.params[name];
@@ -56,6 +57,10 @@ export const updateCommunityHandler: RequestHandler = handle(async (req, res) =>
 export const archiveCommunityHandler: RequestHandler = handle(async (req, res) => {
   await archiveCommunity(req.userId, param(req, "slug"));
   res.status(204).end();
+});
+
+export const communityStatsHandler: RequestHandler = handle(async (req, res) => {
+  res.json(await getCommunityStats(param(req, "slug"), req.userId));
 });
 
 export const joinCommunityHandler: RequestHandler = handle(async (req, res) => {

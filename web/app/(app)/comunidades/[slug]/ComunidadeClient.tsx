@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ArrowLeft, BadgeCheck, Globe, Lock, Plus, Settings, Share2, Users } from "lucide-react";
+import { CommunityStats } from "../../../../components/domain/CommunityStats";
 import { Avatar } from "../../../../components/ui/Avatar";
 import { Button } from "../../../../components/ui/Button";
 import { ConfirmSheet } from "../../../../components/ui/ConfirmSheet";
@@ -164,6 +165,11 @@ export function ComunidadeClient({ slug }: { slug: string }) {
                 </Link>
               ))
             )}
+          </section>
+
+          <section className="flex flex-col gap-[var(--space-sm)]">
+            <h2 className="text-overline text-text-muted">ESTATÍSTICAS</h2>
+            <CommunityStats slug={slug} />
           </section>
 
           <section className="flex flex-col gap-[var(--space-sm)]">
