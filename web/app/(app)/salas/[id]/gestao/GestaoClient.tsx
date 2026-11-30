@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Info, MoreVertical, Trash2, Users, UserX } from "lucide-react";
+import { PastDateNotice } from "../../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../../hooks/useDraw";
 import * as RadixSwitch from "@radix-ui/react-switch";
@@ -53,7 +54,11 @@ export function GestaoClient({ id }: GestaoClientProps) {
   const { weights, isLoading: weightsLoading, mutate: weightsMutate } = useWeights(id);
   const { draw, mutate: drawMutate } = useDraw(id);
   // new requests and decisions appear without reloading
-  useRoomEvents(id, () => mutate());
+  useRoomEvents(id, () => mutate(), {
+    onEvent: (event) => {
+      if (event === "member:requested") toast.info("Novo pedido para entrar na sala.");
+    },
+  });
   const [activeTab, setActiveTab] = useState<Tab>("requests");
   const [loadingMemberId, setLoadingMemberId] = useState<string | null>(null);
 
@@ -520,6 +525,8 @@ export function GestaoClient({ id }: GestaoClientProps) {
     <div className="animate-page-enter flex flex-col h-full">
       <div className="flex-1 overflow-y-auto">
         <div className="w-full max-w-2xl mx-auto lg:max-w-none p-[var(--space-lg)] lg:p-[var(--space-3xl)] flex flex-col gap-[var(--space-lg)]">
+
+          <PastDateNotice startsAt={room.startsAt} status={room.status} fixHref={`/salas/${id}/ajustes`} />
 
           {/* Header — responsive */}
           <div className="flex items-center gap-[var(--space-md)] lg:justify-between">

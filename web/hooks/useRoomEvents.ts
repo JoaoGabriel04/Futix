@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { getSocket } from "../lib/socket";
 
 // Everything that changes what a room screen shows
@@ -14,6 +15,10 @@ const ROOM_EVENTS = [
   "room:redrawn",
 ];
 
+// A safety net next to the real-time events: the screen refetches this often while it is visible
+const POLL_MS = 10_000;
+const STATUS_TOAST_ID = "realtime-status";
+
 interface Options {
   /**
    * Join the room channel. Only confirmed members and the organizer are allowed in it. A person
@@ -21,44 +26,101 @@ interface Options {
    * personal channel, so they pass `joinRoom: false` and just listen.
    */
   joinRoom?: boolean;
+  /** Called for every room event, e.g. to tell the organizer "new request" */
+  onEvent?: (event: string, payload: unknown) => void;
 }
 
 /**
- * Calls `onChange` (a SWR revalidation) when the server says the room changed, so screens stay
- * current without a reload: the organizer sees a request arrive, the waiting player sees the
- * decision. Bursts are collapsed into one refetch.
+ * Keeps a room screen current without a reload.
+ *
+ *  1. Real time: when the server announces a change, `onChange` (a SWR revalidation) runs. Bursts
+ *     collapse into one refetch.
+ *  2. Safety net: the same refetch also runs every 10 s while the tab is visible, when the tab
+ *     regains focus and when the network comes back. Sockets can be blocked by a network, a proxy
+ *     or an old tab opened before an update; without this the organizer would look at a stale panel
+ *     and see "no requests" while people are waiting.
+ *  3. The person is told when real time is down (once), and when it is back, instead of the screen
+ *     silently going stale.
  */
-export function useRoomEvents(roomId: string, onChange: () => unknown, { joinRoom = true }: Options = {}) {
+export function useRoomEvents(
+  roomId: string,
+  onChange: () => unknown,
+  { joinRoom = true, onEvent }: Options = {},
+) {
   const callback = useRef(onChange);
+  const eventCallback = useRef(onEvent);
   useEffect(() => {
     callback.current = onChange;
-  }, [onChange]);
+    eventCallback.current = onEvent;
+  }, [onChange, onEvent]);
 
   useEffect(() => {
     if (!roomId) return;
 
     const socket = getSocket();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let down = false; // real time is currently unavailable (and the person was told)
 
     const refresh = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void callback.current(), 150);
     };
+    const refreshNow = () => void callback.current();
+
     // The server forgets a socket's rooms when the connection drops: join again on every connect
     const join = () => {
       if (joinRoom) socket.emit("room:join", roomId);
     };
+    const handleConnect = () => {
+      join();
+      if (down) {
+        down = false;
+        toast.success("Conexão em tempo real restabelecida.", { id: STATUS_TOAST_ID, duration: 3000 });
+        refreshNow(); // whatever happened while it was down
+      }
+    };
+    const handleDown = (reason?: unknown) => {
+      // "io client disconnect" = this app closed it on purpose (leaving the screen)
+      if (reason === "io client disconnect" || down) return;
+      down = true;
+      toast.warning(
+        "Sem conexão em tempo real. A tela continua se atualizando sozinha a cada poucos segundos.",
+        { id: STATUS_TOAST_ID, duration: 8000 },
+      );
+    };
+    const handleRoomEvent = (event: string) => (payload: unknown) => {
+      eventCallback.current?.(event, payload);
+      refresh();
+    };
+    const listeners = ROOM_EVENTS.map((event) => [event, handleRoomEvent(event)] as const);
 
     socket.connect();
     join();
-    socket.on("connect", join);
-    for (const event of ROOM_EVENTS) socket.on(event, refresh);
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDown);
+    socket.on("connect_error", handleDown);
+    for (const [event, listener] of listeners) socket.on(event, listener);
+
+    const poll = setInterval(() => {
+      if (document.visibilityState === "visible") refreshNow();
+    }, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshNow();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", refreshNow);
 
     return () => {
       if (timer) clearTimeout(timer);
-      socket.off("connect", join);
-      for (const event of ROOM_EVENTS) socket.off(event, refresh);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", refreshNow);
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDown);
+      socket.off("connect_error", handleDown);
+      for (const [event, listener] of listeners) socket.off(event, listener);
       if (joinRoom) socket.emit("room:leave", roomId);
+      toast.dismiss(STATUS_TOAST_ID);
       // The shared socket is not disconnected here: other screens may be using it.
     };
   }, [roomId, joinRoom]);

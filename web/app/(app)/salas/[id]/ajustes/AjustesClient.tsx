@@ -7,16 +7,33 @@ import * as RadixSwitch from "@radix-ui/react-switch";
 import { toast } from "sonner";
 import { Button } from "../../../../../components/ui/Button";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
+import { PastDateNotice } from "../../../../../components/domain/PastDateNotice";
 import { useRoom } from "../../../../../hooks/useRoom";
 import { apiFetch } from "../../../../../lib/api";
+import { copyToClipboard } from "../../../../../lib/share";
 
 interface AjustesClientProps {
   id: string;
 }
 
+// ISO instant -> the "YYYY-MM-DDTHH:mm" (local time) a datetime-local input expects
+function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const fieldClass =
+  "bg-bg-surface h-[52px] w-full px-[var(--space-lg)] rounded-md border border-border-default text-body-regular text-text-primary outline-none focus:border-2 focus:border-accent-default";
+
 export function AjustesClient({ id }: AjustesClientProps) {
   const router = useRouter();
   const { room, isLoading, mutate } = useRoom(id);
+
+  // Seção 0 — Dados da sala (título, local, data)
+  const [roomTitle, setRoomTitle] = useState<string | null>(null);
+  const [roomLocation, setRoomLocation] = useState<string | null>(null);
+  const [roomStartsAt, setRoomStartsAt] = useState<string | null>(null);
 
   // Seção 1 — Formato
   const [lineSlots, setLineSlots] = useState<number | null>(null);
@@ -57,6 +74,9 @@ export function AjustesClient({ id }: AjustesClientProps) {
   const isCoOrg = myMember?.role === "CO_ORGANIZER";
 
   // Inicializa os valores locais a partir do room (lazy init)
+  const currentTitle = roomTitle ?? room.title;
+  const currentLocation = roomLocation ?? room.location;
+  const currentStartsAt = roomStartsAt ?? toLocalInput(room.startsAt);
   const currentLineSlots = lineSlots ?? room.lineSlots;
   const currentTeamSize = teamSize ?? room.teamSize;
   const currentGoalkeeperSlots = goalkeeperSlots ?? room.goalkeeperSlots;
@@ -70,6 +90,31 @@ export function AjustesClient({ id }: AjustesClientProps) {
       m.role !== "CO_ORGANIZER",
   );
 
+  async function handleSaveDados() {
+    const title = currentTitle.trim();
+    const location = currentLocation.trim();
+    const when = new Date(currentStartsAt);
+    if (!title) return void toast.error("Informe o título da sala.");
+    if (!location) return void toast.error("Informe o local.");
+    if (Number.isNaN(when.getTime())) return void toast.error("Informe a data e a hora.");
+    if (when.getTime() <= Date.now()) {
+      return void toast.error("A data e a hora precisam estar no futuro.");
+    }
+    setLoadingAction("dados");
+    try {
+      await apiFetch(`/rooms/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title, location, startsAt: when.toISOString() }),
+      });
+      await mutate();
+      toast.success("Dados da sala atualizados.");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
   async function handleSaveFormato() {
     setLoadingAction("formato");
     try {
@@ -82,6 +127,10 @@ export function AjustesClient({ id }: AjustesClientProps) {
         }),
       });
       await mutate();
+      toast.success("Formato salvo.");
+    } catch (e) {
+      // the API refuses e.g. fewer slots than confirmed players: say so instead of failing silently
+      toast.error((e as Error).message);
     } finally {
       setLoadingAction(null);
     }
@@ -95,6 +144,9 @@ export function AjustesClient({ id }: AjustesClientProps) {
         body: JSON.stringify({ requireApproval: currentRequireApproval, autoPromote }),
       });
       await mutate();
+      toast.success("Regras salvas.");
+    } catch (e) {
+      toast.error((e as Error).message);
     } finally {
       setLoadingAction(null);
     }
@@ -160,7 +212,10 @@ export function AjustesClient({ id }: AjustesClientProps) {
 
   async function handleCopyInvite() {
     if (!inviteLink) return;
-    await navigator.clipboard.writeText(inviteLink);
+    if (!(await copyToClipboard(inviteLink))) {
+      toast.error("Não foi possível copiar. Copie o link manualmente.");
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
@@ -180,6 +235,30 @@ export function AjustesClient({ id }: AjustesClientProps) {
         <h1 className="text-heading-h2 text-text-primary flex-1 truncate">Ajustes da sala</h1>
       </div>
 
+      <PastDateNotice startsAt={room.startsAt} status={room.status} />
+
+      {/* Seção 0 — Dados da sala (só quando OPEN) */}
+      {room.status === "OPEN" && (
+        <section className="flex flex-col gap-[var(--space-lg)]">
+          <span className="text-overline text-text-muted">DADOS DA SALA</span>
+          <div className="flex flex-col gap-[var(--space-xs)]">
+            <label htmlFor="ajuste-titulo" className="text-caption-strong text-text-secondary">Título</label>
+            <input id="ajuste-titulo" className={fieldClass} maxLength={100} value={currentTitle} onChange={(e) => setRoomTitle(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-[var(--space-xs)]">
+            <label htmlFor="ajuste-local" className="text-caption-strong text-text-secondary">Local</label>
+            <input id="ajuste-local" className={fieldClass} maxLength={200} value={currentLocation} onChange={(e) => setRoomLocation(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-[var(--space-xs)]">
+            <label htmlFor="ajuste-data" className="text-caption-strong text-text-secondary">Data e hora</label>
+            <input id="ajuste-data" type="datetime-local" className={fieldClass} value={currentStartsAt} onChange={(e) => setRoomStartsAt(e.target.value)} />
+          </div>
+          <Button variant="Primary" size="Large" onClick={handleSaveDados} disabled={loadingAction === "dados"}>
+            {loadingAction === "dados" ? "Salvando..." : "Salvar dados"}
+          </Button>
+        </section>
+      )}
+
       {/* Seção 1 — Formato da partida (só quando OPEN) */}
       {room.status === "OPEN" && (
         <section className="flex flex-col gap-[var(--space-lg)]">
@@ -189,21 +268,21 @@ export function AjustesClient({ id }: AjustesClientProps) {
             dica="Mínimo 2"
             value={currentLineSlots}
             min={2}
-            max={99}
+            max={100}
             onChange={setLineSlots}
           />
           <StepperRow
             titulo="Jogadores por time"
             value={currentTeamSize}
             min={1}
-            max={99}
+            max={25}
             onChange={setTeamSize}
           />
           <StepperRow
             titulo="Vagas de goleiro"
             value={currentGoalkeeperSlots}
             min={0}
-            max={20}
+            max={10}
             onChange={setGoalkeeperSlots}
           />
           <Button

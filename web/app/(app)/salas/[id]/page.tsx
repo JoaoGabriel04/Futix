@@ -15,6 +15,7 @@ import { EmptyState } from "../../../../components/ui/EmptyState";
 import { ErrorState } from "../../../../components/ui/ErrorState";
 import { useRoom } from "../../../../hooks/useRoom";
 import type { RoomMemberSummary } from "../../../../hooks/useRoom";
+import { PastDateNotice } from "../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../hooks/useRoomEvents";
 import { useDraw } from "../../../../hooks/useDraw";
 import { useRoomSession } from "../../../../hooks/useRoomSession";
@@ -254,6 +255,12 @@ export default function SalaPage() {
             </button>
           )}
         </div>
+
+        <PastDateNotice
+          startsAt={room.startsAt}
+          status={room.status}
+          {...(isOrgOrCoOrg ? { fixHref: `/salas/${id}/ajustes` } : {})}
+        />
 
         {/* Room title + member badge */}
         <div className="flex items-center gap-[var(--space-sm)]">
