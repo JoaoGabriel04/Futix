@@ -334,18 +334,21 @@ export async function updateRoom(
     }
   }
 
-  // Rules fields: OPEN, LOCKED, or DRAWN only
+  // Rules fields: any time until the room is finished — except while a match is being played
+  // (live or paused), when its clock and score depend on the rules as they are. "Room in progress"
+  // (RoomStatus.LIVE) is NOT "match live": between matches everything can still be adjusted.
   if (hasRulesFields) {
-    // The redistribution after each match can still be adjusted while the room is live; the other
-    // rules are frozen once the matches start.
-    const onlyRotation =
-      rulesData?.matchMinutes === undefined &&
-      rulesData?.winnerRule === undefined &&
-      rulesData?.maxStarsPerTeam === undefined &&
-      rulesData?.autoPromote === undefined;
-    const allowed = onlyRotation ? (["OPEN", "LOCKED", "DRAWN", "LIVE"] as const) : (["OPEN", "LOCKED", "DRAWN"] as const);
-    if (!(allowed as readonly string[]).includes(room.status)) {
-      throw makeError("Não é possível alterar as regras após o início das partidas.", 400, "ROOM_STARTED");
+    if (room.status === "FINISHED") {
+      throw makeError("A sala já foi encerrada.", 400, "ROOM_FINISHED");
+    }
+    if (room.status === "LIVE") {
+      const running = await prisma.match.findFirst({
+        where: { roomId, status: { in: ["LIVE", "PAUSED"] } },
+        select: { id: true },
+      });
+      if (running) {
+        throw makeError("Há uma partida em andamento. Encerre a partida para alterar as regras.", 409, "MATCH_IN_PROGRESS");
+      }
     }
 
     // At most one "craque" slot per player of a team.

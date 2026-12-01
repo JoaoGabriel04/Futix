@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
     room: { findUnique: vi.fn(), update: vi.fn() },
+    match: { findFirst: vi.fn() },
     roomMember: { findMany: vi.fn(), findFirst: vi.fn() },
     playerWeight: { findMany: vi.fn(), upsert: vi.fn() },
     $transaction: vi.fn(),
@@ -208,19 +209,31 @@ describe("updateRoom (rooms.service) — R21 rules fields", () => {
     expect(prismaMock.room.update).not.toHaveBeenCalled();
   });
 
-  it("updateRoom with rules fields fails when room is LIVE (ROOM_STARTED)", async () => {
+  it("rules can be changed while the room is in progress, between matches (no match running)", async () => {
     prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
-    prismaMock.room.findUnique.mockResolvedValue({
-      id: ROOM_ID,
-      status: "LIVE",
-      members: [],
-    });
+    prismaMock.room.findUnique.mockResolvedValue({ id: ROOM_ID, status: "LIVE", members: [] });
+    prismaMock.match.findFirst.mockResolvedValue(null);
+    prismaMock.room.update.mockResolvedValue({ id: ROOM_ID, status: "LIVE", matchMinutes: 12 });
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
 
-    await expect(
-      updateRoom("user-1", ROOM_ID, {}, { matchMinutes: 10 }),
-    ).rejects.toMatchObject({ code: "ROOM_STARTED", status: 400 });
+    await expect(updateRoom("user-1", ROOM_ID, {}, { matchMinutes: 12, winnerRule: "ALWAYS" })).resolves.toBeDefined();
+    expect(prismaMock.room.update).toHaveBeenCalledTimes(1);
+  });
 
+  it("rules are refused only while a match is live or paused (MATCH_IN_PROGRESS)", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue({ id: ROOM_ID, status: "LIVE", members: [] });
+    prismaMock.match.findFirst.mockResolvedValue({ id: "m1" });
+
+    await expect(updateRoom("user-1", ROOM_ID, {}, { matchMinutes: 10 })).rejects.toMatchObject({ code: "MATCH_IN_PROGRESS", status: 409 });
     expect(prismaMock.room.update).not.toHaveBeenCalled();
+  });
+
+  it("rules are refused once the room is finished (ROOM_FINISHED)", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue({ id: ROOM_ID, status: "FINISHED", members: [] });
+
+    await expect(updateRoom("user-1", ROOM_ID, {}, { matchMinutes: 10 })).rejects.toMatchObject({ code: "ROOM_FINISHED", status: 400 });
   });
 
   it("updateRoom with both format and rules fields fails when room is LOCKED", async () => {

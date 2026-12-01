@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Info } from "lucide-react";
 import { useRoom } from "../../../../../hooks/useRoom";
 import { apiFetch } from "../../../../../lib/api";
-import { isRoomInProgress } from "../../../../../lib/roomState";
+import { isMatchRunning } from "../../../../../lib/roomState";
+import { useRoomSession } from "../../../../../hooks/useRoomSession";
 import { Button } from "../../../../../components/ui/Button";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
 import { SegmentedControl } from "../../../../../components/ui/SegmentedControl";
@@ -17,6 +18,7 @@ interface RegrasClientProps {
 export function RegrasClient({ id }: RegrasClientProps) {
   const router = useRouter();
   const { room, isLoading, mutate } = useRoom(id);
+  const { session } = useRoomSession(id);
 
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [winnerRule, setWinnerRule] = useState<string | null>(null);
@@ -58,8 +60,10 @@ export function RegrasClient({ id }: RegrasClientProps) {
 
   const currentRotationMode = rotationMode ?? room.rotationMode ?? "AUTO";
   const currentSwapCount = rotationSwapCount ?? String(room.rotationSwapCount ?? 2);
-  // Once the matches start only the redistribution can still change.
-  const started = isRoomInProgress(room.status);
+  // Rules can be changed any time, except while a match is being played (live or paused) or after the
+  // room is finished. A room that is merely "in progress" (between matches) is fully editable.
+  const matchBlocking = isMatchRunning(session?.currentMatch) || session?.currentMatch?.status === "PAUSED";
+  const locked = matchBlocking || room.status === "FINISHED";
   const rotationCaption =
     currentRotationMode === "AUTO"
       ? `O sistema troca ${currentSwapCount === "1" ? "1 jogador" : "2 jogadores"} do time que sai com a última barreira da fila, por peso equivalente.`
@@ -79,13 +83,9 @@ export function RegrasClient({ id }: RegrasClientProps) {
       await apiFetch(`/rooms/${id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          ...(started
-            ? {}
-            : {
-                matchMinutes: currentMatchMinutes,
-                winnerRule: currentWinnerRule,
-                maxStarsPerTeam: currentMaxStarsPerTeam,
-              }),
+          matchMinutes: currentMatchMinutes,
+          winnerRule: currentWinnerRule,
+          maxStarsPerTeam: currentMaxStarsPerTeam,
           rotationMode: currentRotationMode,
           rotationSwapCount: Number(currentSwapCount),
         }),
@@ -118,13 +118,15 @@ export function RegrasClient({ id }: RegrasClientProps) {
           </div>
         </div>
 
-        {started && (
+        {locked && (
           <p role="status" className="text-caption-regular text-text-secondary">
-            A sala já está em andamento: só a troca de jogadores pode ser alterada agora.
+            {room.status === "FINISHED"
+              ? "A sala foi encerrada: as regras não podem mais ser alteradas."
+              : "Há uma partida em andamento. Encerre a partida para alterar as regras."}
           </p>
         )}
 
-        <div className={started ? "pointer-events-none flex flex-col gap-[var(--space-lg)] opacity-50" : "flex flex-col gap-[var(--space-lg)]"} aria-disabled={started}>
+        <div className={locked ? "pointer-events-none flex flex-col gap-[var(--space-lg)] opacity-50" : "flex flex-col gap-[var(--space-lg)]"} aria-disabled={locked}>
         {/* Duration section */}
         <p className="text-overline text-text-muted">DURAÇÃO</p>
         <StepperRow
@@ -167,7 +169,6 @@ export function RegrasClient({ id }: RegrasClientProps) {
           </p>
         </div>
 
-        </div>
 
         {/* Redistribution section */}
         <p className="text-overline text-text-muted">TROCA DE JOGADORES</p>
@@ -201,6 +202,8 @@ export function RegrasClient({ id }: RegrasClientProps) {
           </p>
         </div>
 
+        </div>
+
         <div className="flex-1" />
       </div>
 
@@ -211,7 +214,7 @@ export function RegrasClient({ id }: RegrasClientProps) {
           size="Large"
           className="w-full"
           onClick={handleSave}
-          disabled={isSaving}
+          disabled={isSaving || locked}
         >
           {isSaving ? "Salvando..." : "Salvar regras"}
         </Button>
