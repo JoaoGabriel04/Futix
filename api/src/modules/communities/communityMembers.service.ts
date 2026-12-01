@@ -1,4 +1,5 @@
 import { prisma } from "../../lib/prisma.js";
+import { releaseCommunityRooms } from "../members/members.service.js";
 import {
   MAX_COORDINATORS,
   assertNotArchived,
@@ -8,6 +9,17 @@ import {
   requirePresident,
   requireStaff,
 } from "./helpers.js";
+
+const REJECTION_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** Frees the person's places in the community's future rooms. The membership change already happened, so a failure here is logged, not thrown. */
+async function releaseRoomsSafely(communityId: string, userId: string, actorId: string): Promise<void> {
+  try {
+    await releaseCommunityRooms(communityId, userId, actorId);
+  } catch (err) {
+    console.error("releaseCommunityRooms failed", err);
+  }
+}
 
 function isUniqueViolation(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
@@ -37,6 +49,11 @@ export async function joinCommunity(userId: string, slug: string): Promise<{ sta
   if (existing?.status === "PENDING") return { status: "PENDING" };
   if (existing?.status === "REMOVED") {
     throw makeError("Você foi removido desta comunidade e não pode pedir entrada de novo.", 403, "REMOVED_FROM_COMMUNITY");
+  }
+
+  // A declined request cannot be repeated at once: it would spam the people who decide
+  if (existing?.status === "REJECTED" && existing.decidedAt && Date.now() - existing.decidedAt.getTime() < REJECTION_COOLDOWN_MS) {
+    throw makeError("Seu pedido foi recusado há pouco. Tente de novo mais tarde.", 429, "REQUEST_COOLDOWN");
   }
 
   const status = community.visibility === "PUBLIC" ? "ACTIVE" : "PENDING";
@@ -101,6 +118,7 @@ export async function leaveCommunity(userId: string, slug: string): Promise<void
     where: { communityId: community.id, userId, status: { in: ["ACTIVE", "PENDING"] }, role: { not: "PRESIDENT" } },
     data: { status: "LEFT", decidedAt: new Date() },
   });
+  await releaseRoomsSafely(community.id, userId, userId);
 }
 
 export async function removeCommunityMember(actorId: string, slug: string, targetUserId: string): Promise<void> {
@@ -119,6 +137,7 @@ export async function removeCommunityMember(actorId: string, slug: string, targe
     where: { communityId: community.id, userId: targetUserId, status: "ACTIVE", role: { not: "PRESIDENT" } },
     data: { status: "REMOVED", decidedAt: new Date(), decidedById: actorId },
   });
+  await releaseRoomsSafely(community.id, targetUserId, actorId);
 }
 
 export async function setCoordinator(actorId: string, slug: string, targetUserId: string, on: boolean): Promise<void> {
@@ -128,17 +147,21 @@ export async function setCoordinator(actorId: string, slug: string, targetUserId
   if (!target || target.status !== "ACTIVE" || target.role === "PRESIDENT") {
     throw makeError("Escolha um membro ativo que não seja o Presidente.", 400, "INVALID_TARGET");
   }
-  if (on) {
-    const count = await prisma.communityMember.count({
-      where: { communityId: community.id, status: "ACTIVE", role: "COORDINATOR" },
-    });
-    if (target.role !== "COORDINATOR" && count >= MAX_COORDINATORS) {
-      throw makeError(`O limite é de ${MAX_COORDINATORS} coordenadores.`, 400, "COORDINATOR_LIMIT");
+  // Count and write under the community row lock: two simultaneous promotions cannot both pass the limit
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "Community" WHERE id = ${community.id} FOR UPDATE`;
+    if (on) {
+      const count = await tx.communityMember.count({
+        where: { communityId: community.id, status: "ACTIVE", role: "COORDINATOR" },
+      });
+      if (target.role !== "COORDINATOR" && count >= MAX_COORDINATORS) {
+        throw makeError(`O limite é de ${MAX_COORDINATORS} coordenadores.`, 400, "COORDINATOR_LIMIT");
+      }
     }
-  }
-  await prisma.communityMember.updateMany({
-    where: { communityId: community.id, userId: targetUserId, status: "ACTIVE", role: { not: "PRESIDENT" } },
-    data: { role: on ? "COORDINATOR" : "MEMBER" },
+    await tx.communityMember.updateMany({
+      where: { communityId: community.id, userId: targetUserId, status: "ACTIVE", role: { not: "PRESIDENT" } },
+      data: { role: on ? "COORDINATOR" : "MEMBER" },
+    });
   });
 }
 

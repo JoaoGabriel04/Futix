@@ -51,12 +51,12 @@ export function useCommunities() {
   return { communities: data ?? [], error, isLoading, mutate };
 }
 
-/** `poll` keeps staff screens current (new requests) without a reload. */
+/** `poll` keeps staff screens current (new requests) without a reload. Only staff are polled: a visitor does not need it. */
 export function useCommunity(slug: string, poll = false) {
   const { data, error, isLoading, mutate } = useSWR<CommunityView>(
     keys.community(slug),
     (p: string) => apiFetch<CommunityView>(p),
-    poll ? { refreshInterval: 10_000 } : {},
+    poll ? { refreshInterval: (d?: CommunityView) => (isStaffRole(d?.myMembership?.role, d?.myMembership?.status) ? 10_000 : 0) } : {},
   );
   return { community: data, error, isLoading, mutate };
 }

@@ -766,3 +766,52 @@ export async function substitutePlayer(
     return { substituteMember: promoted, teamId: team.id };
   });
 }
+
+/**
+ * Somebody left (or was removed from) a community: free their places in the community's rooms that have
+ * not started. In a MEMBERS_ONLY room they no longer qualify, so the place goes (the waitlist moves up).
+ * A pending request is withdrawn in any room, so it cannot be approved later. A place an organizer
+ * already gave them in an APPROVAL room stays: that decision was the organizer's.
+ */
+export async function releaseCommunityRooms(communityId: string, userId: string, actorId: string): Promise<void> {
+  const ACTIVE = ["CONFIRMED", "WAITLIST", "PENDING"] as const;
+  const rooms = await prisma.room.findMany({
+    where: {
+      communityId,
+      status: { in: ["OPEN", "LOCKED"] },
+      members: { some: { userId, role: "PLAYER", status: { in: [...ACTIVE] } } },
+    },
+    select: { id: true, communityEntry: true },
+  });
+
+  for (const room of rooms) {
+    const result = await roomTransaction(async (tx) => {
+      await lockRoomRow(tx, room.id);
+      const m = await tx.roomMember.findFirst({
+        where: { roomId: room.id, userId, role: "PLAYER", status: { in: [...ACTIVE] } },
+      });
+      if (!m) return { changed: false, memberId: "", promoted: [] as string[] };
+      const playRole = m.playRole as PlayRoleValue;
+
+      if (m.status === "PENDING") {
+        await tx.roomMember.delete({ where: { id: m.id } });
+        return { changed: true, memberId: m.id, promoted: [] as string[] };
+      }
+      if (room.communityEntry !== "MEMBERS_ONLY") return { changed: false, memberId: m.id, promoted: [] as string[] };
+
+      if (m.status === "WAITLIST") {
+        await tx.roomMember.delete({ where: { id: m.id } });
+        await renumberWaitlist(tx, room.id, playRole);
+        return { changed: true, memberId: m.id, promoted: [] as string[] };
+      }
+      await tx.roomMember.update({ where: { id: m.id }, data: { status: "LEFT", waitlistPosition: null } });
+      const promoted = await autoPromoteWaitlist(tx, room.id, playRole, actorId);
+      return { changed: true, memberId: m.id, promoted };
+    });
+
+    if (!result.changed) continue;
+    evictUser(room.id, userId);
+    tryEmit(room.id, "member:updated", { memberId: result.memberId, status: "LEFT" });
+    emitPromoted(room.id, result.promoted);
+  }
+}

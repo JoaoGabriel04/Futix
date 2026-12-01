@@ -30,26 +30,30 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 export async function createCommunity(userId: string, input: CreateCommunityInput): Promise<Community> {
-  const owned = await prisma.communityMember.count({
-    where: { userId, role: "PRESIDENT", status: "ACTIVE", community: { archivedAt: null } },
-  });
-  if (owned >= MAX_COMMUNITIES_AS_PRESIDENT) {
-    throw makeError(`Você já preside ${MAX_COMMUNITIES_AS_PRESIDENT} comunidades, que é o limite.`, 400, "COMMUNITY_LIMIT");
-  }
-
   const base = slugify(input.name);
   // The slug is unique; on a collision (also between two simultaneous creations) try base-2, base-3...
   for (let attempt = 1; attempt <= 20; attempt++) {
     const slug = attempt === 1 ? base : `${base}-${attempt}`;
     try {
-      return await prisma.community.create({
-        data: {
-          name: input.name,
-          slug,
-          visibility: input.visibility,
-          ...(input.description ? { description: input.description } : {}),
-          members: { create: { userId, role: "PRESIDENT", status: "ACTIVE", decidedAt: new Date() } },
-        },
+      // One transaction per attempt (a failed insert aborts a Postgres transaction). The advisory lock
+      // serialises this person's creations, so two at once cannot both pass the limit.
+      return await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+        const owned = await tx.communityMember.count({
+          where: { userId, role: "PRESIDENT", status: "ACTIVE", community: { archivedAt: null } },
+        });
+        if (owned >= MAX_COMMUNITIES_AS_PRESIDENT) {
+          throw makeError(`Você já preside ${MAX_COMMUNITIES_AS_PRESIDENT} comunidades, que é o limite.`, 400, "COMMUNITY_LIMIT");
+        }
+        return tx.community.create({
+          data: {
+            name: input.name,
+            slug,
+            visibility: input.visibility,
+            ...(input.description ? { description: input.description } : {}),
+            members: { create: { userId, role: "PRESIDENT", status: "ACTIVE", decidedAt: new Date() } },
+          },
+        });
       });
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
@@ -123,17 +127,29 @@ export async function listMyCommunities(userId: string) {
 export async function updateCommunity(userId: string, slug: string, input: UpdateCommunityInput): Promise<Community> {
   const community = await findCommunityOrThrow(slug);
   await requirePresident(community.id, userId);
-  return prisma.community.update({
-    where: { id: community.id },
-    data: {
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
-    },
+  const opening = input.visibility === "PUBLIC" && community.visibility === "PRIVATE";
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.community.update({
+      where: { id: community.id },
+      data: {
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
+      },
+    });
+    // Now anyone can join: people still waiting for approval would be let in anyway
+    if (opening) {
+      await tx.communityMember.updateMany({
+        where: { communityId: community.id, status: "PENDING" },
+        data: { status: "ACTIVE", decidedAt: new Date() },
+      });
+    }
+    return updated;
   });
 }
 
 export async function archiveCommunity(userId: string, slug: string): Promise<void> {
   const community = await findCommunityOrThrow(slug);
   await requirePresident(community.id, userId);
+  if (community.archivedAt) return; // already archived: keep the original date
   await prisma.community.update({ where: { id: community.id }, data: { archivedAt: new Date() } });
 }

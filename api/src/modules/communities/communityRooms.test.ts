@@ -147,3 +147,47 @@ describe("getRoom exposes the community", () => {
     expect((await getRoom("r1", "u1")).community).toBeNull();
   });
 });
+
+describe("getRoom keeps the roster of a private community room private", () => {
+  const privateRoom = (members: unknown[] = []) => ({
+    id: "r1", ownerId: "o", status: "OPEN", members,
+    community: { id: "c1", name: "Fut", slug: "fut", verified: false, visibility: "PRIVATE" },
+  });
+  const confirmed = { id: "m1", userId: "o", role: "ORGANIZER", playRole: "LINE", status: "CONFIRMED", user: { id: "o", name: "Org", nickname: null, avatarUrl: null, preferredPosition: null, phone: "11999990000" } };
+
+  it("a stranger (not in the room, not in the community) gets the room without its roster", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(privateRoom([confirmed]));
+    prismaMock.communityMember.findUnique.mockResolvedValue(null);
+    const r = await getRoom("r1", "stranger");
+    expect(r.members).toEqual([]);
+    expect(r.title ?? "x").toBeDefined();
+  });
+
+  it("an active member of the community sees the roster", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(privateRoom([confirmed]));
+    prismaMock.communityMember.findUnique.mockResolvedValue({ status: "ACTIVE" });
+    expect((await getRoom("r1", "member")).members).toHaveLength(1);
+  });
+
+  it("somebody who is in the room (even only asking) sees it, without a community lookup", async () => {
+    const mine = { ...confirmed, id: "m2", userId: "me", role: "PLAYER", status: "PENDING", user: { ...confirmed.user, id: "me" } };
+    prismaMock.room.findUnique.mockResolvedValue(privateRoom([confirmed, mine]));
+    const r = await getRoom("r1", "me");
+    expect(r.members.length).toBeGreaterThan(0);
+    expect(prismaMock.communityMember.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("a public community room is not affected", async () => {
+    const pub = { ...privateRoom([confirmed]), community: { id: "c1", name: "Fut", slug: "fut", verified: false, visibility: "PUBLIC" } };
+    prismaMock.room.findUnique.mockResolvedValue(pub);
+    expect((await getRoom("r1", "stranger")).members).toHaveLength(1);
+    expect(prismaMock.communityMember.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("never leaks the community visibility field in the response", async () => {
+    prismaMock.room.findUnique.mockResolvedValue(privateRoom([]));
+    prismaMock.communityMember.findUnique.mockResolvedValue({ status: "ACTIVE" });
+    const r = await getRoom("r1", "member");
+    expect(r.community).toEqual({ id: "c1", name: "Fut", slug: "fut", verified: false });
+  });
+});

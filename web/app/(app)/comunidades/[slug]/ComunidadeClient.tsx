@@ -115,9 +115,10 @@ export function ComunidadeClient({ slug }: { slug: string }) {
         </p>
       )}
 
-      {!community.archived && (
+      {/* An archived community takes no new members or rooms, but its people can still leave and its staff can still manage it */}
+      {(!community.archived || me !== null) && (
         <div className="flex flex-col gap-[var(--space-sm)]">
-          {!me || me.status === "LEFT" || me.status === "REJECTED" ? (
+          {community.archived ? null : !me || me.status === "LEFT" || me.status === "REJECTED" ? (
             <Button variant="Primary" size="Large" className="w-full" onClick={() => void join()} disabled={busy}>
               {community.visibility === "PUBLIC" ? "Entrar na comunidade" : "Pedir para entrar"}
             </Button>
@@ -126,9 +127,11 @@ export function ComunidadeClient({ slug }: { slug: string }) {
           ) : null}
           {staff && (
             <>
-              <Button variant="Primary" size="Large" className="w-full" onClick={() => router.push(`/salas/criar?comunidade=${community.id}`)}>
-                <span className="inline-flex items-center gap-[var(--space-sm)]"><Plus size={18} aria-hidden />Criar sala da comunidade</span>
-              </Button>
+              {!community.archived && (
+                <Button variant="Primary" size="Large" className="w-full" onClick={() => router.push(`/salas/criar?comunidade=${community.id}`)}>
+                  <span className="inline-flex items-center gap-[var(--space-sm)]"><Plus size={18} aria-hidden />Criar sala da comunidade</span>
+                </Button>
+              )}
               <Button variant="Secondary" size="Large" className="w-full" onClick={() => router.push(`/comunidades/${slug}/gerenciar`)}>
                 <span className="inline-flex items-center gap-[var(--space-sm)]"><Settings size={18} aria-hidden />Gerenciar comunidade</span>
               </Button>

@@ -173,7 +173,7 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
   const room = await prisma.room.findUnique({
     where: { id: roomId },
     include: {
-      community: { select: { id: true, name: true, slug: true, verified: true } },
+      community: { select: { id: true, name: true, slug: true, verified: true, visibility: true } },
       members: {
         include: {
           user: {
@@ -216,8 +216,21 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
       myMember.status === "CONFIRMED" &&
       (myMember.role === "ORGANIZER" || myMember.role === "CO_ORGANIZER"));
 
+  // The roster of a room of a PRIVATE community is for people in the room or in the community: anyone
+  // else holding the link sees the room (to ask for a place) but not who is in it.
+  const hideRoster =
+    !isStaff &&
+    myMember === null &&
+    room.community?.visibility === "PRIVATE" &&
+    (await prisma.communityMember.findUnique({
+      where: { communityId_userId: { communityId: room.community.id, userId } },
+      select: { status: true },
+    }))?.status !== "ACTIVE";
+
   const visibleMembers = (
-    isStaff
+    hideRoster
+      ? []
+      : isStaff
       ? room.members
       : room.members.filter(
           (m) => m.userId === userId || m.status === "CONFIRMED" || m.status === "WAITLIST",
@@ -232,7 +245,9 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
 
   return {
     ...room,
-    community: room.community ?? null,
+    community: room.community
+      ? { id: room.community.id, name: room.community.name, slug: room.community.slug, verified: room.community.verified }
+      : null,
     confirmedLine,
     confirmedGoalkeepers,
     myMember,

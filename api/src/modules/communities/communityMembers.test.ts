@@ -1,14 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
+const { prismaMock, releaseMock } = vi.hoisted(() => ({
   prismaMock: {
     community: { findUnique: vi.fn() },
     communityMember: {
       findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn(),
     },
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
   },
+  releaseMock: vi.fn(),
 }));
+vi.mock("../members/members.service.js", () => ({ releaseCommunityRooms: releaseMock }));
 
 vi.mock("../../lib/prisma.js", () => ({ prisma: prismaMock }));
 
@@ -17,7 +20,7 @@ import {
 } from "./communityMembers.service.js";
 
 const comm = (o: Record<string, unknown> = {}) => ({ id: "c1", slug: "fut", visibility: "PUBLIC", archivedAt: null, ...o });
-const mem = (userId: string, role: string, status = "ACTIVE") => ({ communityId: "c1", userId, role, status });
+const mem = (userId: string, role: string, status = "ACTIVE"): { communityId: string; userId: string; role: string; status: string; decidedAt?: Date } => ({ communityId: "c1", userId, role, status });
 
 /** findUnique on communityMember answers by userId from this map */
 function members(map: Record<string, ReturnType<typeof mem> | null>) {
@@ -28,6 +31,7 @@ function members(map: Record<string, ReturnType<typeof mem> | null>) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  releaseMock.mockResolvedValue(undefined);
   prismaMock.community.findUnique.mockResolvedValue(comm());
   prismaMock.communityMember.findMany.mockResolvedValue([]);
   prismaMock.communityMember.create.mockResolvedValue({});
@@ -178,5 +182,62 @@ describe("transferPresidency", () => {
     members({ p: mem("p", "PRESIDENT"), x: mem("x", "MEMBER", "PENDING") });
     await expect(transferPresidency("p", "fut", "x")).rejects.toMatchObject({ code: "INVALID_TARGET" });
     await expect(transferPresidency("p", "fut", "p")).rejects.toMatchObject({ code: "INVALID_TARGET" });
+  });
+});
+
+describe("leaving or being removed frees the places in the community's future rooms", () => {
+  it("leaving releases the person's places (actor = the person)", async () => {
+    members({ u1: mem("u1", "MEMBER") });
+    await leaveCommunity("u1", "fut");
+    expect(releaseMock).toHaveBeenCalledWith("c1", "u1", "u1");
+  });
+
+  it("removing releases the removed person's places (actor = whoever removed)", async () => {
+    members({ c: mem("c", "COORDINATOR"), m: mem("m", "MEMBER") });
+    await removeCommunityMember("c", "fut", "m");
+    expect(releaseMock).toHaveBeenCalledWith("c1", "m", "c");
+  });
+
+  it("a failure while releasing rooms does not undo the removal (it is logged, not thrown)", async () => {
+    members({ c: mem("c", "COORDINATOR"), m: mem("m", "MEMBER") });
+    releaseMock.mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(removeCommunityMember("c", "fut", "m")).resolves.toBeUndefined();
+  });
+});
+
+describe("a rejected person cannot ask again at once (cooldown)", () => {
+  const rejected = (hoursAgo: number) => ({
+    ...mem("u1", "MEMBER", "REJECTED"),
+    decidedAt: new Date(Date.now() - hoursAgo * 3600_000),
+  });
+
+  it("asking again 1 hour after a rejection is refused with 429 REQUEST_COOLDOWN", async () => {
+    prismaMock.community.findUnique.mockResolvedValue(comm({ visibility: "PRIVATE" }));
+    members({ u1: rejected(1) });
+    await expect(joinCommunity("u1", "fut")).rejects.toMatchObject({ code: "REQUEST_COOLDOWN", status: 429 });
+    expect(prismaMock.communityMember.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("after 24 hours it can ask again", async () => {
+    prismaMock.community.findUnique.mockResolvedValue(comm({ visibility: "PRIVATE" }));
+    members({ u1: rejected(25) });
+    await expect(joinCommunity("u1", "fut")).resolves.toEqual({ status: "PENDING" });
+  });
+
+  it("someone who LEFT on their own is not subject to the cooldown", async () => {
+    members({ u1: { ...mem("u1", "MEMBER", "LEFT"), decidedAt: new Date() } });
+    await expect(joinCommunity("u1", "fut")).resolves.toEqual({ status: "ACTIVE" });
+  });
+});
+
+describe("limits are checked under a lock (no overshoot by concurrent requests)", () => {
+  it("setCoordinator takes the community row lock before counting", async () => {
+    members({ p: mem("p", "PRESIDENT"), m: mem("m", "MEMBER") });
+    prismaMock.communityMember.count.mockResolvedValue(0);
+    await setCoordinator("p", "fut", "m", true);
+    const sql = (prismaMock.$executeRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
+    expect(sql).toContain('"Community"');
+    expect(sql).toContain("FOR UPDATE");
   });
 });
