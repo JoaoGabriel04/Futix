@@ -30,7 +30,7 @@ export function GerenciarClient({ slug }: { slug: string }) {
   const { requests, mutate: mutateRequests } = useCommunityRequests(slug, staff);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [menu, setMenu] = useState<(typeof members)[number] | null>(null);
+  const [menu, setMenu] = useState<NonNullable<NonNullable<typeof community>["members"]>[number] | null>(null);
 
   if (isLoading) return <p className="p-[var(--space-lg)] text-body-regular text-text-muted">Carregando...</p>;
   if (error || !community) return <ErrorState message="Comunidade não encontrada." onRetry={() => mutate()} />;
@@ -46,7 +46,6 @@ export function GerenciarClient({ slug }: { slug: string }) {
   }
 
   const isPresident = community.myMembership?.role === "PRESIDENT";
-  const members = community.members ?? [];
 
   async function run(key: string, fn: () => Promise<unknown>, ok: string) {
     setBusy(key);
