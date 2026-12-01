@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Search, X } from "lucide-react";
 
 export const ROOM_STATUS_LABEL: Record<string, string> = {
-  OPEN: "Aberta", LOCKED: "Travada", DRAWN: "Sorteada", LIVE: "Ao vivo", FINISHED: "Finalizada",
+  OPEN: "Aberta", LOCKED: "Travada", DRAWN: "Sorteada", LIVE: "Em andamento", FINISHED: "Finalizada",
 };
 export const MATCH_STATUS_LABEL: Record<string, string> = { LIVE: "Ao vivo", PAUSED: "Pausada", FINISHED: "Finalizada" };
 export const END_REASON_LABEL: Record<string, string> = { GOALS: "Gols", TIME: "Tempo", MANUAL: "Manual" };

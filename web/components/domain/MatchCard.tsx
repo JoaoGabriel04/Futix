@@ -11,7 +11,8 @@ interface MatchCardProps {
   vagas: string;
   status?: BadgeStatus;
   progressValue?: number; // 0–100
-  isLive?: boolean;
+  /** The room was started (RoomStatus LIVE). It does NOT mean a match is running right now. */
+  inProgress?: boolean;
   className?: string;
 }
 
@@ -22,7 +23,7 @@ export function MatchCard({
   vagas,
   status,
   progressValue = 0,
-  isLive,
+  inProgress,
   className,
 }: MatchCardProps) {
   return (
@@ -42,8 +43,8 @@ export function MatchCard({
           <p className="text-caption-regular text-text-muted">{quando}</p>
         </div>
         <div className="flex gap-[var(--space-xs)] items-center shrink-0">
-          {isLive && <Badge status="Ao vivo" />}
-          {status && !isLive && <Badge status={status} />}
+          {inProgress && <Badge status="Em andamento" />}
+          {status && !inProgress && <Badge status={status} />}
         </div>
       </div>
 

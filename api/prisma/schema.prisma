@@ -17,6 +17,8 @@ enum AuthProvider {
   DISCORD
 }
 
+// ROOM status. LIVE = the room was started ("em andamento"): teams drawn, matches being played one after
+// another, including the pauses between them. It is NOT "a match is running" — that is MatchStatus.LIVE.
 enum RoomStatus {
   OPEN
   LOCKED
@@ -87,6 +89,7 @@ enum WinnerRule {
   MAX_2_WINS
 }
 
+// MATCH status. LIVE = a match is being played right now, clock running ("ao vivo"). Not the same as RoomStatus.LIVE.
 enum MatchStatus {
   LIVE
   PAUSED

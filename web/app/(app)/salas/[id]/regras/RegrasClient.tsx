@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Info } from "lucide-react";
 import { useRoom } from "../../../../../hooks/useRoom";
 import { apiFetch } from "../../../../../lib/api";
+import { isRoomInProgress } from "../../../../../lib/roomState";
 import { Button } from "../../../../../components/ui/Button";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
 import { SegmentedControl } from "../../../../../components/ui/SegmentedControl";
@@ -58,7 +59,7 @@ export function RegrasClient({ id }: RegrasClientProps) {
   const currentRotationMode = rotationMode ?? room.rotationMode ?? "AUTO";
   const currentSwapCount = rotationSwapCount ?? String(room.rotationSwapCount ?? 2);
   // Once the matches start only the redistribution can still change.
-  const started = room.status === "LIVE";
+  const started = isRoomInProgress(room.status);
   const rotationCaption =
     currentRotationMode === "AUTO"
       ? `O sistema troca ${currentSwapCount === "1" ? "1 jogador" : "2 jogadores"} do time que sai com a última barreira da fila, por peso equivalente.`
@@ -119,7 +120,7 @@ export function RegrasClient({ id }: RegrasClientProps) {
 
         {started && (
           <p role="status" className="text-caption-regular text-text-secondary">
-            A sala está ao vivo: só a troca de jogadores pode ser alterada agora.
+            A sala já está em andamento: só a troca de jogadores pode ser alterada agora.
           </p>
         )}
 

@@ -1,4 +1,4 @@
-type Status = "Confirmado" | "Pendente" | "Espera" | "Recusado" | "Organizador" | "Ao vivo";
+type Status = "Confirmado" | "Pendente" | "Espera" | "Recusado" | "Organizador" | "Ao vivo" | "Em andamento";
 
 interface BadgeProps {
   status: Status;
@@ -12,6 +12,7 @@ const labelMap: Record<Status, string> = {
   Recusado: "Recusado",
   Organizador: "Organizador",
   "Ao vivo": "Ao vivo",
+  "Em andamento": "Em andamento",
 };
 
 const colorClass: Record<Status, string> = {
@@ -21,6 +22,7 @@ const colorClass: Record<Status, string> = {
   Recusado: "bg-status-danger-subtle text-status-danger",
   Organizador: "bg-accent-subtle text-accent-default",
   "Ao vivo": "bg-status-danger-subtle text-status-danger",
+  "Em andamento": "bg-accent-subtle text-accent-default",
 };
 
 export function Badge({ status, className }: BadgeProps) {

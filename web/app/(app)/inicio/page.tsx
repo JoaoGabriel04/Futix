@@ -15,6 +15,7 @@ import { useMe } from "../../../hooks/useMe";
 import type { RoomSummary } from "../../../hooks/useRooms";
 import { formatRoomDateTime } from "../../../lib/format";
 import { apiFetch } from "../../../lib/api";
+import { isRoomInProgress } from "../../../lib/roomState";
 import { keys } from "../../../lib/keys";
 
 function statusToBadge(
@@ -205,7 +206,7 @@ export default function InicioPage() {
                     vagas={vagas}
                     {...(badgeStatus !== undefined && { status: badgeStatus })}
                     progressValue={progressValue}
-                    isLive={r.status === "LIVE"}
+                    inProgress={isRoomInProgress(r.status)}
                   />
                 </Link>
               );

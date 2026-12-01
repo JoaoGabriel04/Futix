@@ -13,6 +13,7 @@ import { ErrorState } from "../../../components/ui/ErrorState";
 import { useRooms } from "../../../hooks/useRooms";
 import type { RoomSummary } from "../../../hooks/useRooms";
 import { apiFetch } from "../../../lib/api";
+import { isRoomInProgress } from "../../../lib/roomState";
 import { keys } from "../../../lib/keys";
 
 function statusToBadge(
@@ -89,7 +90,7 @@ export default function PartidasPage() {
                   vagas={vagas}
                   {...(badgeStatus !== undefined && { status: badgeStatus })}
                   progressValue={progressValue}
-                  isLive={r.status === "LIVE"}
+                  inProgress={isRoomInProgress(r.status)}
                 />
               </Link>
             );
