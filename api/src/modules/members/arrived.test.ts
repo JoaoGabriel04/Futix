@@ -14,6 +14,8 @@ const { prismaMock } = vi.hoisted(() => {
   return { prismaMock };
 });
 vi.mock("../../lib/prisma.js", () => ({ prisma: prismaMock }));
+const { lineupMock } = vi.hoisted(() => ({ lineupMock: vi.fn() }));
+vi.mock("./lineup.js", () => ({ addLinePlayerToRotation: lineupMock }));
 vi.mock("../../socket.js", () => ({ getIo: () => ({ to: () => ({ emit: vi.fn() }) }), evictFromRoomChannel: vi.fn() }));
 
 import { markArrived } from "./members.service.js";
@@ -25,6 +27,7 @@ const room = (o: Record<string, unknown> = {}) => ({ status: "OPEN", lineSlots: 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  lineupMock.mockResolvedValue({ teamId: "t", created: false });
   prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
   prismaMock.roomMember.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "m1", ...data }));
   prismaMock.match.findFirst.mockResolvedValue(null);
@@ -79,18 +82,41 @@ describe("markArrived (\"Chegou\": undo an absence)", () => {
       prismaMock.room.findUnique.mockResolvedValue(room({ status: "DRAWN" }));
     });
 
-    it("still in a team (nobody replaced them): back to CONFIRMED, in that team", async () => {
+    it("still in a team (nobody replaced them): back to CONFIRMED, in that team (no new team needed)", async () => {
       prismaMock.draw.findFirst.mockResolvedValue({ teams: [{ id: "t1", playerIds: ["u1", "u2"] }, { id: "t2", playerIds: ["u3"] }] });
       const r = await markArrived("org", "r1", "m1");
       expect(r.status).toBe("CONFIRMED");
+      expect(lineupMock).not.toHaveBeenCalled();
     });
 
-    it("they were left out of the draw or already replaced: they WAIT (end of their role's waitlist) and the organizer substitutes", async () => {
+    it("left out of the draw or already replaced BUT the roster has a free place: back to CONFIRMED and into the rotation (incomplete team)", async () => {
       prismaMock.draw.findFirst.mockResolvedValue({ teams: [{ id: "t1", playerIds: ["u2"] }] });
+      prismaMock.roomMember.count.mockResolvedValue(14); // 14 of 4... slots below are 4: use a roster with room
+      prismaMock.room.findUnique.mockResolvedValue(room({ status: "DRAWN", lineSlots: 16 }));
+      const r = await markArrived("org", "r1", "m1");
+      expect(r.status).toBe("CONFIRMED");
+      expect(lineupMock).toHaveBeenCalledWith(expect.anything(), "r1", "u1");
+    });
+
+    it("left out of the draw and NO free place: they WAIT (end of their role's waitlist) and the organizer substitutes", async () => {
+      prismaMock.draw.findFirst.mockResolvedValue({ teams: [{ id: "t1", playerIds: ["u2"] }] });
+      prismaMock.roomMember.count.mockResolvedValue(4); // line is full (4 slots)
       prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: null } });
       const r = await markArrived("org", "r1", "m1");
       expect(r.status).toBe("WAITLIST");
       expect(prismaMock.roomMember.update.mock.calls[0]![0].data).toMatchObject({ status: "WAITLIST", waitlistPosition: 1 });
+      expect(lineupMock).not.toHaveBeenCalled();
+    });
+
+    it("a goalkeeper with a free goalkeeper place is confirmed but never put in a team", async () => {
+      prismaMock.roomMember.findFirst.mockResolvedValue(member({ playRole: "GOALKEEPER", room: { status: "LIVE" } }));
+      prismaMock.room.findUnique.mockResolvedValue(room({ status: "LIVE", goalkeeperSlots: 2 }));
+      prismaMock.draw.findFirst.mockResolvedValue({ teams: [{ id: "t1", playerIds: ["u2"] }] });
+      prismaMock.roomMember.count.mockResolvedValue(1);
+      const r = await markArrived("org", "r1", "m1");
+      expect(r.status).toBe("CONFIRMED");
+      expect(lineupMock).not.toHaveBeenCalled();
+      expect(prismaMock.roomMember.count.mock.calls[0]![0].where).toMatchObject({ playRole: "GOALKEEPER", status: "CONFIRMED" });
     });
 
     it("never while a match is running (the roster is a snapshot)", async () => {

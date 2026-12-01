@@ -614,10 +614,10 @@ describe("endMatch — R29", () => {
     expect(capturedData?.winnerTeamId).toBe(TEAM_A_ID);
   });
 
-  // Regressão (QA): com jogadores sobrando o sorteio cria um DrawTeam "Sem time" com
-  // queuePosition = -1. O rodízio tratava esse time como fila real e o encerramento
-  // devolvia 500. Ele deve ser ignorado: 2 times em quadra e sem fila => rodízio NONE.
-  it("ends the match when the draw has a leftover 'Sem time' pseudo-team (queuePosition -1)", async () => {
+  // Players left over by the draw are now a real, incomplete team at the end of the queue. A draw made
+  // before that change still has the old "Sem time" row (queuePosition -1): it is treated as the last team of
+  // the queue, so ending a match neither fails (it used to answer 500) nor leaves those players out.
+  it("an old 'Sem time' row (queuePosition -1) is treated as the last queued team: the match ends and the loser completes it", async () => {
     const LEFTOVER_ID = "team-leftover";
     prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE", scoreA: 1, scoreB: 0 }));
     prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
@@ -657,11 +657,14 @@ describe("endMatch — R29", () => {
 
     expect(result.status).toBe("FINISHED");
     expect(rotationCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ kind: "NONE" }) }),
+      expect.objectContaining({ data: expect.objectContaining({ kind: "WIN" }) }),
     );
-    // the leftover pseudo-team must keep its sentinel: never touched by the rotation
-    const touchedIds = drawTeamUpdate.mock.calls.map((c) => (c[0] as { where: { id: string } }).where.id);
-    expect(touchedIds).not.toContain(LEFTOVER_ID);
+    // the incomplete team is part of the rotation now: it enters the court (queue of one) already complete
+    const leftoverUpdate = drawTeamUpdate.mock.calls
+      .map((c) => c[0] as { where: { id: string }; data: { queuePosition: number | null; playerIds: string[] } })
+      .find((c) => c.where.id === LEFTOVER_ID);
+    expect(leftoverUpdate?.data.queuePosition).toBeNull();
+    expect(leftoverUpdate?.data.playerIds).toHaveLength(2);
   });
 
   it("throws MATCH_FINISHED (409) when match is already finished", async () => {

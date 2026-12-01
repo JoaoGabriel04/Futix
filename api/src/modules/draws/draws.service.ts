@@ -150,6 +150,7 @@ export async function startRoom(
   // a start that fails (not enough players, a race, an error) no longer leaves people marked
   // absent for good. The organizer cannot be marked absent: that would lock them out of the room.
   const absentIds = [...new Set(absentMemberIds)];
+  const absentNow = new Set<string>(); // the ones that are CONFIRMED and get marked now
   if (absentIds.length > 0) {
     const found = await prisma.roomMember.findMany({
       where: { id: { in: absentIds }, roomId },
@@ -161,9 +162,12 @@ export async function startRoom(
     if (found.some((m) => m.role === "ORGANIZER")) {
       throw makeError("O organizador não pode ser marcado como ausente.", 400, "INVALID_ABSENT");
     }
-    if (found.some((m) => m.status !== "CONFIRMED")) {
+    // CONFIRMED ones are marked now; NO_SHOW ones already are (e.g. the organizer called someone from the
+    // waitlist in their place before starting): both are fine. Anyone else cannot be "absent".
+    if (found.some((m) => m.status !== "CONFIRMED" && m.status !== "NO_SHOW")) {
       throw makeError("Só jogadores confirmados podem ser marcados como ausentes.", 400, "INVALID_ABSENT");
     }
+    for (const m of found) if (m.status === "CONFIRMED") absentNow.add(m.id);
   }
 
   // Confirmed LINE members, minus the ones declared absent
@@ -215,7 +219,8 @@ export async function startRoom(
   // Assign names and queuePositions
   // Teams 0 and 1 → queuePosition = null (on court)
   // Teams 2+ → queuePosition = 1, 2, ... (queue)
-  // Leftovers → separate team "Sem time" with queuePosition = -1
+  // Leftovers (players that do not fill a team) become a REAL team at the end of the queue, incomplete:
+  // the rotation completes it with players of the team that loses (see rotation.service.ts).
   const teamsData = drawTeamsResult.map((team, i) => ({
     name: `Time ${i + 1}`,
     playerIds: team.playerIds,
@@ -225,9 +230,9 @@ export async function startRoom(
 
   if (leftoverIds.length > 0) {
     teamsData.push({
-      name: "Sem time",
+      name: `Time ${drawTeamsResult.length + 1}`,
       playerIds: leftoverIds,
-      queuePosition: -1, // sentinel: leftover, not in rotation
+      queuePosition: Math.max(drawTeamsResult.length - 1, 1), // after the last queued team
       consecutiveWins: 0,
     });
   }
@@ -249,7 +254,9 @@ export async function startRoom(
         data: { status: "NO_SHOW" },
       });
       await tx.memberAuditLog.createMany({
-        data: absentIds.map((memberId) => ({ roomId, memberId, actorId: userId, action: "NO_SHOW" })),
+        data: absentIds
+          .filter((memberId) => absentNow.has(memberId))
+          .map((memberId) => ({ roomId, memberId, actorId: userId, action: "NO_SHOW" })),
       });
     }
     return tx.draw.create({
@@ -366,7 +373,7 @@ export async function drawTeams(userId: string, roomId: string): Promise<DrawRes
   }));
 
   if (leftoverIds.length > 0) {
-    teamsData.push({ name: "Sem time", playerIds: leftoverIds, queuePosition: -1, consecutiveWins: 0 });
+    teamsData.push({ name: `Time ${drawTeamsResult.length + 1}`, playerIds: leftoverIds, queuePosition: Math.max(drawTeamsResult.length - 1, 1), consecutiveWins: 0 });
   }
 
   // Re-check under the room lock: between the read above and now the organizer may have

@@ -15,6 +15,7 @@ import { EmptyState } from "../../../../components/ui/EmptyState";
 import { ErrorState } from "../../../../components/ui/ErrorState";
 import { useRoom } from "../../../../hooks/useRoom";
 import type { RoomMemberSummary } from "../../../../hooks/useRoom";
+import { TeamsOverview } from "../../../../components/domain/TeamsOverview";
 import { CommunityBadge } from "../../../../components/domain/CommunityBadge";
 import { PastDateNotice } from "../../../../components/domain/PastDateNotice";
 import { useRoomEvents } from "../../../../hooks/useRoomEvents";
@@ -304,116 +305,56 @@ export default function SalaPage() {
         {/* Progress bar — line only */}
         <Progress value={lineProgress} />
 
-        {/* Teams section: current session teams when LIVE, initial draw otherwise */}
-        {room.status === "LIVE" && session && session.teams.length > 0 ? (
-          <section className="flex flex-col gap-[var(--space-lg)]">
-            <span className="text-overline text-text-muted">TIMES ATUAIS</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-[var(--space-lg)]">
-              {session.teams
-                .filter((t) => t.queuePosition === null)
-                .map((team) => (
-                  <div
-                    key={team.id}
-                    className="bg-bg-surface border border-border-default rounded-[var(--radius-md)] p-[var(--space-lg)] flex flex-col gap-[var(--space-md)]"
-                  >
-                    <span className="text-body-strong text-text-primary">{team.name}</span>
-                    <ul className="flex flex-col gap-[var(--space-xs)]">
-                      {team.playerIds.map((pid) => {
-                        const mbr = room.members.find((m) => m.userId === pid);
-                        const role = mbr?.playRole === "GOALKEEPER" ? "Goleiro" : "Linha";
-                        return (
-                          <li
-                            key={pid}
-                            className="text-body-regular text-text-secondary flex items-center gap-[var(--space-xs)]"
-                          >
-                            <span className="text-caption-regular text-text-muted w-[60px]">{role}</span>
-                            {mbr?.user.name ?? "Jogador"}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ))}
-            </div>
-            {session.teams.some((t) => t.queuePosition !== null) && (
-              <div className="flex flex-col gap-[var(--space-xs)]">
-                <span className="text-caption-regular text-text-muted">Na fila</span>
-                <div className="flex flex-wrap gap-[var(--space-sm)]">
-                  {session.teams
-                    .filter((t) => t.queuePosition !== null)
-                    .sort((a, b) => (a.queuePosition ?? 0) - (b.queuePosition ?? 0))
-                    .map((team) => (
-                      <span
-                        key={team.id}
-                        className="bg-bg-raised border border-border-default rounded-full px-[var(--space-md)] py-[var(--space-sm)] text-caption-strong text-text-primary"
-                      >
-                        {team.queuePosition}º {team.name}
-                      </span>
-                    ))}
+        {/* Where the room is, with a clear way back to the match (no need to go through "Partidas") */}
+        {(room.status === "LIVE" || room.status === "DRAWN") &&
+          (() => {
+            const running = room.status === "LIVE" && !!session?.currentMatch && session.currentMatch.status !== "FINISHED";
+            const view = running
+              ? { tone: "bg-status-danger-subtle border-status-danger", title: `Partida ${session!.currentMatch!.number} ao vivo`, text: "Acompanhe o placar e os gols.", cta: "Ir para a partida ao vivo", href: `/salas/${id}/partida`, dot: true }
+              : room.status === "LIVE"
+                ? { tone: "bg-accent-subtle border-accent-default", title: "Sala em andamento", text: "A próxima partida aguarda o início. Nenhuma partida rolando agora.", cta: "Abrir a partida", href: `/salas/${id}/partida`, dot: false }
+                : { tone: "bg-accent-subtle border-accent-default", title: "Times sorteados", text: "A primeira partida ainda não começou.", cta: "Ver o sorteio", href: `/salas/${id}/sorteio`, dot: false };
+            return (
+              <div className={`flex flex-col gap-[var(--space-md)] rounded-[var(--radius-md)] border p-[var(--space-lg)] ${view.tone}`}>
+                <div className="flex items-center gap-[var(--space-sm)]">
+                  {view.dot && <span className="inline-block h-[8px] w-[8px] shrink-0 rounded-full bg-status-danger" />}
+                  <p className="text-body-strong text-text-primary">{view.title}</p>
                 </div>
+                <p className="text-caption-regular text-text-secondary">{view.text}</p>
+                <Button variant="Primary" size="Large" className="w-full" onClick={() => router.push(view.href)}>
+                  {view.cta}
+                </Button>
               </div>
-            )}
-          </section>
-        ) : draw && draw.teams.length > 0 ? (
-          <section className="flex flex-col gap-[var(--space-lg)]">
-            <span className="text-overline text-text-muted">TIMES SORTEADOS</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-[var(--space-lg)]">
-              {draw.teams.map((team) => (
-                <div
-                  key={team.id}
-                  className="bg-bg-surface border border-border-default rounded-[var(--radius-md)] p-[var(--space-lg)] flex flex-col gap-[var(--space-md)]"
-                >
-                  <span className="text-body-strong text-text-primary">{team.name}</span>
-                  <ul className="flex flex-col gap-[var(--space-xs)]">
-                    {team.players.map((p) => (
-                      <li
-                        key={p.userId}
-                        className="text-body-regular text-text-secondary flex items-center gap-[var(--space-xs)]"
-                      >
-                        <span className="text-caption-regular text-text-muted w-[60px]">
-                          {p.playRole === "GOALKEEPER" ? "Goleiro" : "Linha"}
-                        </span>
-                        {p.name}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
+            );
+          })()}
 
-        {/* Live/drawn banner */}
-        {(room.status === "LIVE" || room.status === "DRAWN") && (
-          <div
-            className={[
-              "border rounded-[var(--radius-md)] p-[var(--space-md)] flex items-center gap-[var(--space-md)] cursor-pointer",
-              room.status === "LIVE"
-                ? "bg-status-danger-subtle border-status-danger"
-                : "bg-accent-subtle border-accent-default",
-            ].join(" ")}
-            onClick={() =>
-              router.push(
-                room.status === "LIVE"
-                  ? `/salas/${id}/partida`
-                  : `/salas/${id}/sorteio`,
-              )
-            }
-          >
-            {room.status === "LIVE" ? (
-              <>
-                <span className="inline-block w-[8px] h-[8px] rounded-full bg-status-danger shrink-0" />
-                <p className="text-body-strong text-text-primary flex-1">Partida ao vivo</p>
-                <p className="text-caption-regular text-text-muted">Ver →</p>
-              </>
-            ) : (
-              <>
-                <p className="text-body-strong text-text-primary flex-1">Times sorteados</p>
-                <p className="text-caption-regular text-text-muted">Ver →</p>
-              </>
-            )}
-          </div>
-        )}
+        {/* Every team with its players: on the court, then the queue in order */}
+        {room.status === "LIVE" && session && session.teams.length > 0 ? (
+          <TeamsOverview
+            title="TIMES ATUAIS"
+            teamSize={room.teamSize}
+            teams={session.teams.map((t) => ({
+              id: t.id,
+              name: t.name,
+              queuePosition: t.queuePosition,
+              players: t.playerIds.map((pid) => {
+                const mbr = room.members.find((m) => m.userId === pid);
+                return { id: pid, name: mbr?.user.name ?? "Jogador", role: mbr?.playRole === "GOALKEEPER" ? "GOALKEEPER" : "LINE" };
+              }),
+            }))}
+          />
+        ) : draw && draw.teams.length > 0 ? (
+          <TeamsOverview
+            title="TIMES SORTEADOS"
+            teamSize={room.teamSize}
+            teams={draw.teams.map((t) => ({
+              id: t.id,
+              name: t.name,
+              queuePosition: t.queuePosition,
+              players: t.players.map((p) => ({ id: p.userId, name: p.name, role: p.playRole === "GOALKEEPER" ? "GOALKEEPER" : "LINE" })),
+            }))}
+          />
+        ) : null}
 
         {/* Tabs + player list */}
         <div className="flex flex-col gap-[var(--space-md)]">

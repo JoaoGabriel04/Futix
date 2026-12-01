@@ -249,7 +249,7 @@ async function saveRotation(
   // Load room settings
   const room = await client.room.findUnique({
     where: { id: roomId },
-    select: { winnerRule: true, maxStarsPerTeam: true, ownerId: true },
+    select: { winnerRule: true, maxStarsPerTeam: true, ownerId: true, teamSize: true },
   });
   if (!room) return null;
 
@@ -270,17 +270,16 @@ async function saveRotation(
   });
   if (!draw || draw.teams.length === 0) return null;
 
-  // The "Sem time" leftover pseudo-team (queuePosition = -1 sentinel) never takes
-  // part in the rotation: feeding it to computeRotation treated it as a real queued
-  // team and made match end fail (500) whenever players were left over.
-  const teams: DrawTeamSnapshot[] = draw.teams
-    .filter((t) => t.queuePosition !== LEFTOVER_QUEUE_POSITION)
-    .map((t) => ({
-      id: t.id,
-      playerIds: t.playerIds,
-      queuePosition: t.queuePosition,
-      consecutiveWins: t.consecutiveWins,
-    }));
+  // Players left over by the draw form a real, incomplete team in the queue (the rotation completes it).
+  // A draw made before that change still has the old "Sem time" row (queuePosition -1): treat it as the
+  // last team of the queue.
+  const lastQueue = draw.teams.reduce((m, t) => (t.queuePosition !== null && t.queuePosition > m ? t.queuePosition : m), 0);
+  const teams: DrawTeamSnapshot[] = draw.teams.map((t) => ({
+    id: t.id,
+    playerIds: t.playerIds,
+    queuePosition: t.queuePosition === LEFTOVER_QUEUE_POSITION ? lastQueue + 1 : t.queuePosition,
+    consecutiveWins: t.consecutiveWins,
+  }));
   if (teams.length === 0) return null;
 
   // Load weights (room owner's assessments)
@@ -299,6 +298,7 @@ async function saveRotation(
     maxStarsPerTeam: room.maxStarsPerTeam,
     teams,
     weights,
+    teamSize: room.teamSize,
   });
 
   await client.rotation.create({

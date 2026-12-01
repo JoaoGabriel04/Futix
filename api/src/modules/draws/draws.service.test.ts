@@ -485,3 +485,55 @@ describe("startRoom — presence list (absentMemberIds)", () => {
     });
   });
 });
+
+describe("startRoom — calling someone from the waitlist before starting, and the leftover team", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
+    prismaMock.room.findUnique.mockResolvedValue(FAKE_ROOM);
+    prismaMock.playerWeight.findMany.mockResolvedValue([]);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+    prismaMock.room.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.roomMember.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.memberAuditLog.createMany.mockResolvedValue({ count: 1 });
+    prismaMock.draw.create.mockResolvedValue(FAKE_DRAW);
+  });
+
+  it("an absent that is ALREADY NO_SHOW (the organizer called someone in their place) does not make the start fail", async () => {
+    prismaMock.roomMember.findMany
+      .mockResolvedValueOnce([
+        { id: "m-already", role: "PLAYER", status: "NO_SHOW" },
+        { id: "m-now", role: "PLAYER", status: "CONFIRMED" },
+      ])
+      .mockResolvedValueOnce(makeLineMembers(8));
+
+    await expect(startRoom("user-org", "room-1", ["m-already", "m-now"])).resolves.toBeDefined();
+    // only the one that was still confirmed gets a new NO_SHOW record
+    const audit = prismaMock.memberAuditLog.createMany.mock.calls[0]![0].data as { memberId: string }[];
+    expect(audit.map((a) => a.memberId)).toEqual(["m-now"]);
+  });
+
+  it("a waiting or pending person is still refused as absent", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce([{ id: "m-w", role: "PLAYER", status: "WAITLIST" }]);
+    await expect(startRoom("user-org", "room-1", ["m-w"])).rejects.toMatchObject({ code: "INVALID_ABSENT" });
+  });
+
+  it("players who do not fill a team become a REAL team at the end of the queue (not a \"Sem time\" outside the rotation)", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce(makeLineMembers(18)); // teamSize 4: 4 full teams + 2 left
+    await startRoom("user-org", "room-1");
+    const teams = prismaMock.draw.create.mock.calls[0]![0].data.teams.create as { name: string; playerIds: string[]; queuePosition: number | null }[];
+    expect(teams).toHaveLength(5);
+    const incomplete = teams.find((t) => t.playerIds.length === 2)!;
+    expect(incomplete.name).toBe("Time 5");
+    expect(incomplete.queuePosition).toBe(3); // court 2 teams, queue positions 1 and 2, this one is the last barrier
+    expect(teams.some((t) => t.queuePosition === -1)).toBe(false);
+    expect(teams.filter((t) => t.queuePosition === null)).toHaveLength(2);
+  });
+
+  it("with no leftovers there is no extra team", async () => {
+    prismaMock.roomMember.findMany.mockResolvedValueOnce(makeLineMembers(16));
+    await startRoom("user-org", "room-1");
+    const teams = prismaMock.draw.create.mock.calls[0]![0].data.teams.create as unknown[];
+    expect(teams).toHaveLength(4);
+  });
+});

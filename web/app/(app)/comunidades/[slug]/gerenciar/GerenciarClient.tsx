@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MoreVertical } from "lucide-react";
+import { BottomSheet } from "../../../../../components/ui/BottomSheet";
+import { MarqueeText } from "../../../../../components/ui/MarqueeText";
 import { Avatar } from "../../../../../components/ui/Avatar";
 import { Button } from "../../../../../components/ui/Button";
 import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
@@ -28,6 +30,7 @@ export function GerenciarClient({ slug }: { slug: string }) {
   const { requests, mutate: mutateRequests } = useCommunityRequests(slug, staff);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [menu, setMenu] = useState<(typeof members)[number] | null>(null);
 
   if (isLoading) return <p className="p-[var(--space-lg)] text-body-regular text-text-muted">Carregando...</p>;
   if (error || !community) return <ErrorState message="Comunidade não encontrada." onRetry={() => mutate()} />;
@@ -43,6 +46,7 @@ export function GerenciarClient({ slug }: { slug: string }) {
   }
 
   const isPresident = community.myMembership?.role === "PRESIDENT";
+  const members = community.members ?? [];
 
   async function run(key: string, fn: () => Promise<unknown>, ok: string) {
     setBusy(key);
@@ -113,37 +117,17 @@ export function GerenciarClient({ slug }: { slug: string }) {
         {(community.members ?? []).map((m) => {
           const isMe = m.userId === me?.id;
           const canRemove = m.role !== "PRESIDENT" && !isMe && (isPresident || m.role === "MEMBER");
+          const hasActions = (isPresident && m.role !== "PRESIDENT") || canRemove;
           return (
-            <div key={m.userId} className="flex flex-wrap items-center gap-[var(--space-sm)] rounded-[var(--radius-md)] border border-border-default bg-bg-surface p-[var(--space-md)]">
+            <div key={m.userId} className="flex items-center gap-[var(--space-md)] rounded-[var(--radius-md)] border border-border-default bg-bg-surface p-[var(--space-md)]">
               <Avatar iniciais={m.name.slice(0, 2).toUpperCase()} src={m.avatarUrl ?? undefined} alt={m.name} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-body-strong text-text-primary">{m.nickname ?? m.name}</span>
+                <span className="min-w-0 text-body-strong text-text-primary"><MarqueeText>{m.nickname ?? m.name}</MarqueeText></span>
                 <span className="text-caption-regular text-text-secondary">{roleLabel[m.role]}</span>
               </span>
-              {isPresident && m.role !== "PRESIDENT" && (
-                <Button
-                  variant="Secondary"
-                  size="Small"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    void run(
-                      `coord-${m.userId}`,
-                      () => apiFetch(`/communities/${slug}/coordinators/${m.userId}`, { method: m.role === "COORDINATOR" ? "DELETE" : "PUT" }),
-                      m.role === "COORDINATOR" ? "Coordenador removido do cargo." : "Novo coordenador.",
-                    )
-                  }
-                >
-                  {m.role === "COORDINATOR" ? "Tirar cargo" : "Tornar coordenador"}
-                </Button>
-              )}
-              {isPresident && m.role !== "PRESIDENT" && (
-                <Button variant="Ghost" size="Small" disabled={busy !== null} onClick={() => setPending({ kind: "transfer", userId: m.userId, name: m.nickname ?? m.name })}>
-                  Passar presidência
-                </Button>
-              )}
-              {canRemove && (
-                <Button variant="Danger" size="Small" disabled={busy !== null} onClick={() => setPending({ kind: "remove", userId: m.userId, name: m.nickname ?? m.name })}>
-                  Remover
+              {hasActions && (
+                <Button variant="Secondary" size="Small" className="shrink-0" onClick={() => setMenu(m)} aria-label={`Ações para ${m.nickname ?? m.name}`}>
+                  <span className="inline-flex items-center gap-[var(--space-xs)]"><MoreVertical size={16} aria-hidden />Ações</span>
                 </Button>
               )}
             </div>
@@ -157,6 +141,67 @@ export function GerenciarClient({ slug }: { slug: string }) {
           <Button variant="Danger" size="Large" className="w-full" onClick={() => setPending({ kind: "archive" })}>Arquivar comunidade</Button>
         </section>
       )}
+
+      <BottomSheet open={menu !== null} onClose={() => setMenu(null)}>
+        {menu && (
+          <>
+            <div className="flex flex-col gap-[var(--space-xs)]">
+              <p className="text-heading-h2 text-text-primary">{menu.nickname ?? menu.name}</p>
+              <p className="text-caption-regular text-text-secondary">{roleLabel[menu.role]}</p>
+            </div>
+            <div className="flex flex-col gap-[var(--space-sm)]">
+              {isPresident && menu.role !== "PRESIDENT" && (
+                <Button
+                  variant="Secondary"
+                  size="Large"
+                  className="w-full"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    const target = menu;
+                    setMenu(null);
+                    void run(
+                      `coord-${target.userId}`,
+                      () => apiFetch(`/communities/${slug}/coordinators/${target.userId}`, { method: target.role === "COORDINATOR" ? "DELETE" : "PUT" }),
+                      target.role === "COORDINATOR" ? "Coordenador removido do cargo." : "Novo coordenador.",
+                    );
+                  }}
+                >
+                  {menu.role === "COORDINATOR" ? "Tirar cargo de coordenador" : "Tornar coordenador"}
+                </Button>
+              )}
+              {isPresident && menu.role !== "PRESIDENT" && (
+                <Button
+                  variant="Secondary"
+                  size="Large"
+                  className="w-full"
+                  onClick={() => {
+                    setPending({ kind: "transfer", userId: menu.userId, name: menu.nickname ?? menu.name });
+                    setMenu(null);
+                  }}
+                >
+                  Passar a presidência
+                </Button>
+              )}
+              {menu.role !== "PRESIDENT" && menu.userId !== me?.id && (isPresident || menu.role === "MEMBER") && (
+                <Button
+                  variant="Danger"
+                  size="Large"
+                  className="w-full"
+                  onClick={() => {
+                    setPending({ kind: "remove", userId: menu.userId, name: menu.nickname ?? menu.name });
+                    setMenu(null);
+                  }}
+                >
+                  Remover da comunidade
+                </Button>
+              )}
+              <Button variant="Ghost" size="Large" className="w-full" onClick={() => setMenu(null)}>
+                Fechar
+              </Button>
+            </div>
+          </>
+        )}
+      </BottomSheet>
 
       <ConfirmSheet
         open={pending !== null}

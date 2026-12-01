@@ -20,6 +20,8 @@ export interface ComputeRotationParams {
   maxStarsPerTeam: number;
   teams: DrawTeamSnapshot[]; // all teams from the latest Draw
   weights: WeightMap; // userId → level (missing = GOOD)
+  /** Players per team. When omitted it is the size of the biggest team. */
+  teamSize?: number;
 }
 
 export interface SwapRecord {
@@ -130,6 +132,31 @@ function r35Swap(
 }
 
 /**
+ * Moves `count` random players from `donor` to `recipient` (completes an incomplete team).
+ * Tries to keep the recipient within maxStarsPerTeam; after 20 attempts takes whatever is left.
+ * Mutates both teams. Recorded as a swap with no players coming back (inPlayerIds = []).
+ */
+function transferPlayers(
+  donor: MutableTeam,
+  recipient: MutableTeam,
+  count: number,
+  weights: WeightMap,
+  maxStarsPerTeam: number,
+): SwapRecord {
+  const stars = (ids: string[]) => ids.filter((p) => (weights[p] ?? "GOOD") === "STAR").length;
+  let chosen: string[] = [];
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const pool = donor.playerIds.slice();
+    chosen = [];
+    for (let i = 0; i < count; i++) chosen.push(pool.splice(randomInt(pool.length), 1)[0]!);
+    if (stars(recipient.playerIds.concat(chosen)) <= maxStarsPerTeam) break;
+  }
+  donor.playerIds = donor.playerIds.filter((p) => !chosen.includes(p));
+  recipient.playerIds = recipient.playerIds.concat(chosen);
+  return { teamId: donor.id, withTeamId: recipient.id, outPlayerIds: chosen, inPlayerIds: [] };
+}
+
+/**
  * Pick the player from candidates whose weight level is closest to targetLevel.
  * On tie, pick at random. Returns null if candidates is empty.
  */
@@ -209,6 +236,80 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
     }
   } else {
     kind = "DRAW";
+  }
+
+  // ── Incomplete team in the queue: complete it with players of the team(s) leaving the court ──
+  // (players left over by the draw, or by an earlier tie). Instead of swapping players between full
+  // teams, the team that just lost (or both, on a tie) gives the missing players to the incomplete
+  // team; the donors become the incomplete ones and wait. Court teams are always complete.
+  const teamSize = params.teamSize ?? Math.max(...mutableTeams.map((t) => t.playerIds.length));
+  const isIncomplete = (t: MutableTeam) => t.playerIds.length < teamSize;
+  const bothExit = kind !== "WIN";
+  // n=1 and both would exit: only one court team leaves (random), the other stays
+  const leavingIdx = bothExit && n === 1 ? randomInt(2) : -1;
+  const exiting: MutableTeam[] =
+    kind === "WIN" ? [loser!] : n === 1 ? [courtTeams[leavingIdx]!] : [courtTeams[0]!, courtTeams[1]!];
+  const entering: MutableTeam[] = kind === "WIN" || n === 1 ? [queueTeams[0]!] : [queueTeams[0]!, queueTeams[1]!];
+  // who needs players: first the teams about to ENTER the court, then every other incomplete team of the
+  // queue from the last barrier backwards. The missing players in total are always fewer than a team, so
+  // the leaving team(s) can complete them all at once.
+  const recipients: MutableTeam[] = [
+    ...entering.filter(isIncomplete),
+    ...queueTeams.filter((t) => !entering.includes(t) && isIncomplete(t)).reverse(),
+  ];
+
+  if (recipients.length > 0) {
+    const swaps: SwapRecord[] = [];
+    let extraToFirst = randomInt(2) === 0; // who gives the odd player (the "par ou ímpar")
+    for (const r of recipients) {
+      let need = teamSize - r.playerIds.length;
+      if (exiting.length === 1) {
+        const give = Math.min(need, exiting[0]!.playerIds.length - 1);
+        if (give > 0) swaps.push(transferPlayers(exiting[0]!, r, give, weights, maxStarsPerTeam));
+        continue;
+      }
+      const [first, second] = exiting as [MutableTeam, MutableTeam];
+      const half = Math.floor(need / 2);
+      let firstGives = half + (need % 2 === 1 && extraToFirst ? 1 : 0);
+      let secondGives = need - firstGives;
+      if (need % 2 === 1) extraToFirst = !extraToFirst;
+      // a donor never gives its last player
+      const capFirst = first.playerIds.length - 1;
+      const capSecond = second.playerIds.length - 1;
+      if (firstGives > capFirst) { secondGives += firstGives - capFirst; firstGives = capFirst; }
+      if (secondGives > capSecond) { firstGives += secondGives - capSecond; secondGives = capSecond; }
+      firstGives = Math.min(firstGives, capFirst);
+      need = firstGives + secondGives;
+      if (firstGives > 0) swaps.push(transferPlayers(first, r, firstGives, weights, maxStarsPerTeam));
+      if (secondGives > 0) swaps.push(transferPlayers(second, r, secondGives, weights, maxStarsPerTeam));
+    }
+
+    if (kind === "WIN") {
+      winner!.consecutiveWins = winner!.consecutiveWins + 1;
+      loser!.consecutiveWins = 0;
+    } else {
+      for (const t of courtTeams) t.consecutiveWins = 0;
+    }
+
+    let courtAfter: string[];
+    let queueAfter: string[];
+    if (kind === "WIN") {
+      courtAfter = [winner!.id, queueTeams[0]!.id];
+      queueAfter = [...queueTeams.slice(1).map((t) => t.id), loser!.id];
+    } else if (n === 1) {
+      const staying = courtTeams[1 - leavingIdx]!;
+      courtAfter = [staying.id, queueTeams[0]!.id];
+      queueAfter = [exiting[0]!.id];
+    } else {
+      // both leave: the draw decides which one waits first
+      const order = randomInt(2) === 0 ? [exiting[0]!, exiting[1]!] : [exiting[1]!, exiting[0]!];
+      courtAfter = [queueTeams[0]!.id, queueTeams[1]!.id];
+      queueAfter = [...queueTeams.slice(2).map((t) => t.id), order[0]!.id, order[1]!.id];
+    }
+
+    const consecutiveWinsAfter: Record<string, number> = {};
+    for (const t of mutableTeams) consecutiveWinsAfter[t.id] = t.consecutiveWins;
+    return { kind, swaps, courtAfter, queueAfter, consecutiveWinsAfter };
   }
 
   // ── WIN case (R32) ──────────────────────────────────────────────────────────

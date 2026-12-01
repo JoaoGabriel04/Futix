@@ -288,6 +288,19 @@ input[type="datetime-local"]::-webkit-date-and-time-value {
   100% { background-position:  200% 0; }
 }
 
+/* Long names slide sideways to the end and back (MarqueeText) */
+@keyframes marquee-x {
+  0%, 14% { transform: translateX(0); }
+  86%, 100% { transform: translateX(var(--marquee-distance, 0px)); }
+}
+.marquee-run {
+  animation: marquee-x var(--marquee-duration, 6s) ease-in-out 1s infinite alternate;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee-run { animation: none; }
+}
+
 @keyframes progress-loading {
   0%   { width: 0%; }
   100% { width: 85%; }

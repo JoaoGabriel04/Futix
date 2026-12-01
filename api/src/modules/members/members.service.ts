@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { addLinePlayerToRotation } from "./lineup.js";
 import type { RoomMember } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import type { JoinRoomInput } from "@fut/shared";
@@ -398,13 +399,15 @@ export async function promoteMember(
           );
         }
 
-        // R54 is only valid in OPEN or LOCKED. DRAWN/LIVE uses the substitution flow (R55/R56).
-        if (member.room.status !== "OPEN" && member.room.status !== "LOCKED") {
-          throw makeError(
-            "Chamar da espera só é permitido em OPEN ou LOCKED. Use substituição para DRAWN/LIVE.",
-            400,
-            "INVALID_ROOM_STATUS",
-          );
+        // Calling someone from the waitlist works before the start (OPEN/LOCKED) and after it (DRAWN/LIVE)
+        // as long as there is a FREE place of their role. After the start the newcomer joins the rotation
+        // (see lineup.ts); to take the place of a specific absent player use the substitution instead.
+        const started = member.room.status === "DRAWN" || member.room.status === "LIVE";
+        if (member.room.status !== "OPEN" && member.room.status !== "LOCKED" && !started) {
+          throw makeError("Não é possível chamar da espera neste estado da sala.", 400, "INVALID_ROOM_STATUS");
+        }
+        if (started && presenceAbsentId) {
+          throw makeError("A troca por ausente na chamada só existe antes de iniciar a sala.", 400, "INVALID_ROOM_STATUS");
         }
 
         // If presenceAbsentId is provided, atomically mark that member as NO_SHOW
@@ -458,7 +461,13 @@ export async function promoteMember(
         });
 
         if (confirmedCount >= slots) {
-          throw makeError("Não há vagas disponíveis.", 409, "NO_VACANCY");
+          throw makeError(
+            started
+              ? "Não há vaga livre. Use a substituição para colocar no lugar de um ausente."
+              : "Não há vagas disponíveis.",
+            409,
+            "NO_VACANCY",
+          );
         }
 
         // Promote the waitlist member.
@@ -471,6 +480,11 @@ export async function promoteMember(
             decidedById: actorId,
           },
         });
+
+        // After the start, a line player has no team yet: join the rotation (incomplete team at the end)
+        if (started && member.playRole === "LINE") {
+          await addLinePlayerToRotation(tx, roomId, member.userId);
+        }
 
         // Renumber remaining waitlist members of the same role after the gap.
         await tx.roomMember.updateMany({
@@ -863,11 +877,12 @@ export async function markArrived(actorId: string, roomId: string, memberId: str
       if (inATeam) {
         placement = { status: "CONFIRMED", waitlistPosition: null };
       } else {
-        const last = await tx.roomMember.aggregate({
-          where: { roomId, playRole, status: "WAITLIST" },
-          _max: { waitlistPosition: true },
-        });
-        placement = { status: "WAITLIST", waitlistPosition: (last._max.waitlistPosition ?? 0) + 1 };
+        // not in any team (left out of the draw, or already replaced): back as a player only if the roster
+        // has a free place of their role, and then they join the rotation; otherwise they wait
+        placement = await placeMember(tx, roomId, playRole);
+        if (placement.status === "CONFIRMED" && playRole === "LINE") {
+          await addLinePlayerToRotation(tx, roomId, member.userId);
+        }
       }
     }
 

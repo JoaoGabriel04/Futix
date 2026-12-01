@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Undo2, Pause, Play, ArrowLeftRight } from "lucide-react";
+import { ArrowLeft, Undo2, Pause, Play, ArrowLeftRight, ArrowRight } from "lucide-react";
+import { MarqueeText } from "../../../../../components/ui/MarqueeText";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { GOALS_TO_WIN } from "@fut/shared";
@@ -548,62 +549,65 @@ export function PartidaClient({ id }: PartidaClientProps) {
 
             {/* TROCAS SORTEADAS section */}
             <div className="flex flex-col gap-[var(--space-sm)]">
-              <p className="text-overline text-text-muted">Trocas sorteadas</p>
+              <p className="text-overline text-text-muted">Mudanças de time</p>
               <div className="bg-bg-surface border border-border-default rounded-[var(--radius-lg)] p-[var(--space-lg)] flex flex-col gap-[var(--space-md)]">
                 {!hasSwaps ? (
-                  <p className="text-caption-regular text-text-muted">Sem trocas nesta rodada.</p>
+                  <p className="text-caption-regular text-text-muted">Ninguém muda de time nesta rodada.</p>
                 ) : (
                   <>
-                    {/* Description text */}
-                    {(() => {
-                      const firstSwap = swaps[0];
-                      if (!firstSwap) return null;
-                      return (
-                        <p className="text-caption-regular text-text-secondary">
-                          {session.teams.find((t) => t.id === firstSwap.teamId)?.name ?? "Time"} perdeu e troca{" "}
-                          {firstSwap.outPlayerIds.length} jogador{firstSwap.outPlayerIds.length !== 1 ? "es" : ""} com{" "}
-                          {session.teams.find((t) => t.id === firstSwap.withTeamId)?.name ?? "Time"}, a última barreira,
-                          por peso equivalente.
-                        </p>
-                      );
-                    })()}
-
-                    {/* Swap rows */}
                     {swaps.map((swap, swapIdx) => {
-                      const loserTeamName = session.teams.find((t) => t.id === swap.teamId)?.name ?? "?";
-                      const barrierTeamName = session.teams.find((t) => t.id === swap.withTeamId)?.name ?? "?";
-                      return swap.outPlayerIds.map((outId, pairIdx) => {
-                        const inId = swap.inPlayerIds[pairIdx];
-                        const outPlayerName = resolveMemberName(outId);
-                        const inPlayerName = inId ? resolveMemberName(inId) : "?";
-                        const outLevel = isOrgOrCoOrg ? weights.find((w) => w.playerId === outId)?.level : undefined;
-                        const inLevel = isOrgOrCoOrg && inId ? weights.find((w) => w.playerId === inId)?.level : undefined;
-
-                        return (
-                          <div
-                            key={`${swapIdx}-${pairIdx}`}
-                            className="bg-bg-raised rounded-[var(--radius-md)] p-[var(--space-md)] flex items-center gap-[var(--space-sm)]"
-                          >
-                            {/* Left side: loser player */}
-                            <div className="flex-1 flex flex-col gap-[var(--space-xs)]">
-                              <p className="text-caption-regular text-text-muted">Sai do {loserTeamName}</p>
-                              <div className="flex items-center gap-[var(--space-sm)]">
-                                <p className="text-body-strong text-text-primary">{outPlayerName}</p>
-                                {isOrgOrCoOrg && outLevel && <WeightChip level={outLevel} />}
+                      const teamName = (tid: string) => session.teams.find((t) => t.id === tid)?.name ?? "Time";
+                      const isTransfer = swap.inPlayerIds.length === 0;
+                      const n = swap.outPlayerIds.length;
+                      const levelOf = (pid: string | undefined) =>
+                        isOrgOrCoOrg && pid ? weights.find((w) => w.playerId === pid)?.level : undefined;
+                      return (
+                        <div key={swapIdx} className="flex flex-col gap-[var(--space-sm)]">
+                          <p className="text-caption-regular text-text-secondary">
+                            {isTransfer
+                              ? `${teamName(swap.teamId)} cede ${n} jogador${n !== 1 ? "es" : ""} para completar o ${teamName(swap.withTeamId)}, que estava incompleto.`
+                              : `${teamName(swap.teamId)} perdeu e troca ${n} jogador${n !== 1 ? "es" : ""} com ${teamName(swap.withTeamId)}, a última barreira, por peso equivalente.`}
+                          </p>
+                          {swap.outPlayerIds.map((outId, pairIdx) => {
+                            const inId = swap.inPlayerIds[pairIdx];
+                            const outLevel = levelOf(outId);
+                            const inLevel = levelOf(inId);
+                            return (
+                              <div
+                                key={`${swapIdx}-${pairIdx}`}
+                                className="bg-bg-raised rounded-[var(--radius-md)] p-[var(--space-md)] flex items-center gap-[var(--space-sm)]"
+                              >
+                                <div className="flex min-w-0 flex-1 flex-col gap-[var(--space-xs)]">
+                                  <p className="text-caption-regular text-text-muted">
+                                    {isTransfer ? `Sai do ${teamName(swap.teamId)}` : `Sai do ${teamName(swap.teamId)}`}
+                                  </p>
+                                  <div className="flex min-w-0 items-center gap-[var(--space-sm)]">
+                                    <p className="min-w-0 flex-1 text-body-strong text-text-primary"><MarqueeText>{resolveMemberName(outId)}</MarqueeText></p>
+                                    {outLevel && <WeightChip level={outLevel} />}
+                                  </div>
+                                </div>
+                                {isTransfer ? <ArrowRight size={18} className="text-text-muted shrink-0" /> : <ArrowLeftRight size={18} className="text-text-muted shrink-0" />}
+                                <div className="flex min-w-0 flex-1 flex-col gap-[var(--space-xs)]">
+                                  {isTransfer ? (
+                                    <>
+                                      <p className="text-caption-regular text-text-muted">Vai para o</p>
+                                      <p className="text-body-strong text-text-primary"><MarqueeText>{teamName(swap.withTeamId)}</MarqueeText></p>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <p className="text-caption-regular text-text-muted">Sai do {teamName(swap.withTeamId)}</p>
+                                      <div className="flex min-w-0 items-center gap-[var(--space-sm)]">
+                                        <p className="min-w-0 flex-1 text-body-strong text-text-primary"><MarqueeText>{inId ? resolveMemberName(inId) : "?"}</MarqueeText></p>
+                                        {inLevel && <WeightChip level={inLevel} />}
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                            <ArrowLeftRight size={18} className="text-text-muted shrink-0" />
-                            {/* Right side: barrier player */}
-                            <div className="flex-1 flex flex-col gap-[var(--space-xs)]">
-                              <p className="text-caption-regular text-text-muted">Sai do {barrierTeamName}</p>
-                              <div className="flex items-center gap-[var(--space-sm)]">
-                                <p className="text-body-strong text-text-primary">{inPlayerName}</p>
-                                {isOrgOrCoOrg && inLevel && <WeightChip level={inLevel} />}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      });
+                            );
+                          })}
+                        </div>
+                      );
                     })}
                   </>
                 )}
