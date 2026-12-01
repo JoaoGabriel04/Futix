@@ -13,6 +13,10 @@ export async function resumeMatch(matchId: string): Promise<void> {
   return apiFetch<void>(`/matches/${matchId}/resume`, { method: "POST" });
 }
 
+export async function restartMatch(matchId: string): Promise<void> {
+  return apiFetch<void>(`/matches/${matchId}/restart`, { method: "POST" });
+}
+
 export async function endMatch(matchId: string): Promise<void> {
   return apiFetch<void>(`/matches/${matchId}/end`, { method: "POST" });
 }

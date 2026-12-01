@@ -19,6 +19,7 @@ const { prismaMock } = vi.hoisted(() => {
       count: vi.fn(),
     },
     matchEvent: {
+      updateMany: vi.fn(),
       create: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -45,6 +46,7 @@ import {
   startMatch,
   pauseMatch,
   resumeMatch,
+  restartMatch,
   addGoal,
   undoLastGoal,
   endMatch,
@@ -535,6 +537,66 @@ describe("resumeMatch — R30", () => {
     expect(capturedData?.status).toBe("LIVE");
     // New startedAt should be recent (within 1 second of now)
     expect(Math.abs((capturedData?.startedAt?.getTime() ?? 0) - Date.now())).toBeLessThan(1000);
+  });
+});
+
+describe("restartMatch", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("zera placar, cronômetro e desfaz os gols de uma partida em andamento", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(
+      makeMatch({ status: "LIVE", scoreA: 2, scoreB: 1, elapsedSeconds: 200 }),
+    );
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+    let data: Record<string, unknown> | undefined;
+    const updateMany = vi.fn().mockResolvedValue({ count: 3 });
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        matchEvent: { updateMany },
+        match: {
+          update: vi.fn().mockImplementation(({ data: d }: { data: Record<string, unknown> }) => {
+            data = d;
+            return Promise.resolve(makeMatch({ status: "LIVE", scoreA: 0, scoreB: 0, elapsedSeconds: 0 }));
+          }),
+        },
+      }),
+    );
+
+    const result = await restartMatch(USER_ORG, MATCH_ID);
+
+    expect(result.status).toBe("LIVE");
+    expect(data).toMatchObject({ status: "LIVE", scoreA: 0, scoreB: 0, elapsedSeconds: 0 });
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ matchId: MATCH_ID, undoneAt: null }) }),
+    );
+  });
+
+  it("também reinicia uma partida pausada", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "PAUSED", elapsedSeconds: 90 }));
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m-1" });
+    prismaMock.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        ...prismaMock,
+        matchEvent: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        match: { update: vi.fn().mockResolvedValue(makeMatch({ status: "LIVE", elapsedSeconds: 0 })) },
+      }),
+    );
+    const result = await restartMatch(USER_ORG, MATCH_ID);
+    expect(result.status).toBe("LIVE");
+  });
+
+  it("recusa partida já encerrada", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "FINISHED" }));
+    await expect(restartMatch(USER_ORG, MATCH_ID)).rejects.toMatchObject({ code: "MATCH_FINISHED" });
+  });
+
+  it("recusa quem não é organizador", async () => {
+    prismaMock.match.findUnique.mockResolvedValue(makeMatch({ status: "LIVE" }));
+    prismaMock.roomMember.findFirst.mockResolvedValue(null);
+    await expect(restartMatch(USER_ORG, MATCH_ID)).rejects.toBeTruthy();
   });
 });
 

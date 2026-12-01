@@ -4,6 +4,7 @@ import {
   startMatch,
   pauseMatch,
   resumeMatch,
+  restartMatch,
   addGoal,
   undoLastGoal,
   endMatch,
@@ -78,6 +79,23 @@ export async function handlePauseMatch(
   try {
     const result = await pauseMatch(req.userId, matchId);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function handleRestartMatch(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const matchId = req.params["id"];
+  if (!matchId) {
+    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "ID da partida ausente." } });
+    return;
+  }
+  try {
+    res.json(await restartMatch(req.userId, matchId));
   } catch (err) {
     next(err);
   }

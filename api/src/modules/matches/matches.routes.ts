@@ -7,6 +7,7 @@ import {
   handleGetMatch,
   handlePauseMatch,
   handleResumeMatch,
+  handleRestartMatch,
   handleEndMatch,
   handleAddGoal,
   handleUndoLastGoal,
@@ -24,6 +25,7 @@ const matchesRouter: IRouter = Router();
 matchesRouter.get("/:matchId", requireAuth, handleGetMatch);
 matchesRouter.post("/:id/pause", requireAuth, handlePauseMatch);
 matchesRouter.post("/:id/resume", requireAuth, handleResumeMatch);
+matchesRouter.post("/:id/restart", requireAuth, handleRestartMatch);
 matchesRouter.post("/:id/end", requireAuth, handleEndMatch);
 matchesRouter.post("/:id/goals", requireAuth, handleAddGoal);
 matchesRouter.delete("/:id/goals/last", requireAuth, handleUndoLastGoal);

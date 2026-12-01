@@ -527,6 +527,38 @@ export async function resumeMatch(userId: string, matchId: string): Promise<Matc
   return result;
 }
 
+/** Recomeça a partida do zero (placar, cronômetro e gols) — para quando deu problema. */
+export async function restartMatch(userId: string, matchId: string): Promise<MatchForOrg> {
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
+    select: { id: true, roomId: true, limitSeconds: true, status: true },
+  });
+  if (!match) throw makeError("Partida não encontrada.", 404, "NOT_FOUND");
+  if (match.status === "FINISHED") throw makeError("A partida já foi encerrada.", 409, "MATCH_FINISHED");
+
+  await requireOrganizer(userId, match.roomId);
+
+  const now = new Date();
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.matchEvent.updateMany({
+      where: { matchId, undoneAt: null },
+      data: { undoneAt: now },
+    });
+    return tx.match.update({
+      where: { id: matchId },
+      data: { status: "LIVE", startedAt: now, elapsedSeconds: 0, scoreA: 0, scoreB: 0 },
+    });
+  });
+
+  scheduleMatchTimer(matchId, match.limitSeconds * 1000);
+
+  const result = toMatchForOrg(updated as PrismaMatch);
+  try {
+    getIo().to(`room:${match.roomId}`).emit("match:restarted", matchState(result));
+  } catch { /* socket not initialized in tests */ }
+  return result;
+}
+
 export async function addGoal(
   userId: string,
   matchId: string,

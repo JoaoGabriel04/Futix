@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Undo2, Pause, Play, ArrowLeftRight, ArrowRight } from "lucide-react";
+import { ArrowLeft, Undo2, Pause, Play, ArrowLeftRight, ArrowRight, RotateCcw } from "lucide-react";
 import { MarqueeText } from "../../../../../components/ui/MarqueeText";
 import { toast } from "sonner";
 import useSWR from "swr";
@@ -13,7 +13,8 @@ import type { SessionTeam, SessionMatch } from "../../../../../hooks/useRoomSess
 import { useMatchTimer } from "../../../../../hooks/useMatchTimer";
 import { useWeights } from "../../../../../hooks/useWeights";
 import { getSocket } from "../../../../../lib/socket";
-import { pauseMatch, resumeMatch, endMatch, undoLastGoal, startMatch, finishRoom } from "../../../../../lib/matchApi";
+import { pauseMatch, resumeMatch, restartMatch, endMatch, undoLastGoal, startMatch, finishRoom } from "../../../../../lib/matchApi";
+import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
 import { apiFetch } from "../../../../../lib/api";
 import { keys } from "../../../../../lib/keys";
 import { Badge } from "../../../../../components/ui/Badge";
@@ -118,6 +119,8 @@ export function PartidaClient({ id }: PartidaClientProps) {
   const [loadingUndo, setLoadingUndo] = useState(false);
   const [loadingPause, setLoadingPause] = useState(false);
   const [loadingEnd, setLoadingEnd] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const [loadingRestart, setLoadingRestart] = useState(false);
   const [loadingStart, setLoadingStart] = useState(false);
   const [loadingFinish, setLoadingFinish] = useState(false);
 
@@ -264,6 +267,13 @@ export function PartidaClient({ id }: PartidaClientProps) {
       mutateSession();
     }
 
+    function handleRestarted(data: MatchEventPayload) {
+      offsetRef.current = new Date(data.serverNow).getTime() - Date.now();
+      prevScoreRef.current = { scoreA: 0, scoreB: 0 };
+      setLocalEvents([{ id: Date.now().toString(), atSecond: 0, title: "Partida reiniciada", subtitle: "Placar e cronômetro voltaram a zero" }]);
+      mutateSession();
+    }
+
     function handleMatchEnded(data: MatchEventPayload) {
       offsetRef.current = new Date(data.serverNow).getTime() - Date.now();
       const currentMatch = sessionRef.current?.currentMatch;
@@ -288,6 +298,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
     socket.on("match:goal-undone", handleGoalUndone);
     socket.on("match:paused", handlePaused);
     socket.on("match:resumed", handleResumed);
+    socket.on("match:restarted", handleRestarted);
     socket.on("match:ended", handleMatchEnded);
     socket.on("room:finished", handleRoomFinished);
 
@@ -298,6 +309,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
       socket.off("match:goal-undone", handleGoalUndone);
       socket.off("match:paused", handlePaused);
       socket.off("match:resumed", handleResumed);
+      socket.off("match:restarted", handleRestarted);
       socket.off("match:ended", handleMatchEnded);
       socket.off("room:finished", handleRoomFinished);
       socket.emit("room:leave", id);
@@ -413,6 +425,20 @@ export function PartidaClient({ id }: PartidaClientProps) {
       duration: 8000,
       id: "confirm-end",
     });
+  }
+
+  async function executeRestart() {
+    if (!match) return;
+    setLoadingRestart(true);
+    try {
+      await restartMatch(match.id);
+      await mutateSession();
+      setConfirmRestart(false);
+    } catch (e) {
+      toast.error((e as Error).message ?? "Erro ao reiniciar partida.");
+    } finally {
+      setLoadingRestart(false);
+    }
   }
 
   async function executeEnd() {
@@ -881,18 +907,41 @@ export function PartidaClient({ id }: PartidaClientProps) {
               )}
             </Button>
           </div>
-          {/* Row 2: Encerrar partida */}
-          <Button
-            variant="Ghost"
-            size="Large"
-            className="w-full"
-            onClick={handleEnd}
-            disabled={loadingEnd}
-          >
-            {loadingEnd ? "Encerrando..." : "Encerrar partida"}
-          </Button>
+          {/* Row 2: Reiniciar + Encerrar partida */}
+          <div className="flex gap-[var(--space-md)]">
+            <Button
+              variant="Ghost"
+              size="Large"
+              className="flex-1"
+              onClick={() => setConfirmRestart(true)}
+              disabled={loadingRestart || loadingEnd}
+            >
+              <RotateCcw size={18} />
+              Reiniciar
+            </Button>
+            <Button
+              variant="Ghost"
+              size="Large"
+              className="flex-1"
+              onClick={handleEnd}
+              disabled={loadingEnd}
+            >
+              {loadingEnd ? "Encerrando..." : "Encerrar partida"}
+            </Button>
+          </div>
         </div>
       )}
+
+      <ConfirmSheet
+        open={confirmRestart}
+        onClose={() => setConfirmRestart(false)}
+        title="Reiniciar a partida?"
+        description="O placar e o cronômetro voltam a zero e os gols marcados são desfeitos. Os times continuam os mesmos."
+        confirmLabel="Reiniciar partida"
+        loading={loadingRestart}
+        loadingLabel="Reiniciando..."
+        onConfirm={() => void executeRestart()}
+      />
 
       {/* GoalSheet overlay */}
       {goalTeamId !== null && match && room && (
