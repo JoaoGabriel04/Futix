@@ -594,8 +594,8 @@ export async function removeMember(
 
   const playRole = member.playRole as PlayRoleValue;
 
-  // A finished or canceled room is history: nobody is removed from it.
-  if (member.room.status === "FINISHED" || member.room.status === "CANCELED") {
+  // A finished room is history: nobody is removed from it.
+  if (member.room.status === "FINISHED") {
     throw makeError("Não é possível remover jogadores de uma sala encerrada.", 400, "ROOM_CLOSED");
   }
 

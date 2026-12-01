@@ -237,16 +237,6 @@ describe("startRoom — R17 (mocked DB)", () => {
     });
   });
 
-  it("throws ROOM_NOT_STARTED (400) when room is CANCELED", async () => {
-    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
-    prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "CANCELED" });
-
-    await expect(startRoom("user-org", "room-1")).rejects.toMatchObject({
-      code: "ROOM_NOT_STARTED",
-      status: 400,
-    });
-  });
-
   it("throws ROOM_NOT_STARTED (400) when room is FINISHED", async () => {
     prismaMock.roomMember.findFirst.mockResolvedValue({ id: "member-1" });
     prismaMock.room.findUnique.mockResolvedValue({ ...FAKE_ROOM, status: "FINISHED" });

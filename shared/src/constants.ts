@@ -3,7 +3,6 @@ export const ROOM_STATUS = {
   LOCKED: "LOCKED",
   DRAWN: "DRAWN",
   LIVE: "LIVE",
-  CANCELED: "CANCELED",
   FINISHED: "FINISHED",
 } as const;
 

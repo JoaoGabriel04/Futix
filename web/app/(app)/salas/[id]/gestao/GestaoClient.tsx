@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Info, MoreVertical, Trash2, Users, UserX } from "lucide-react";
-import { RoomClosedNotice } from "../../../../../components/domain/RoomClosedNotice";
 import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
 import { keys } from "../../../../../lib/keys";
 import { mutate as globalMutate } from "swr";
@@ -98,7 +97,6 @@ export function GestaoClient({ id }: GestaoClientProps) {
 
   if (isLoading) return <GestaoLoading />;
   if (!room) return <ErrorState message="Sala não encontrada." onRetry={() => mutate()} />;
-  if (room.status === "CANCELED") return <RoomClosedNotice variant="page" title={room.title} />;
 
   const pending = room.members.filter((m) => m.status === "PENDING");
   const confirmed = room.members.filter(
@@ -961,8 +959,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
                 )}
 
                 {room.status !== "LIVE" &&
-                  room.status !== "FINISHED" &&
-                  room.status !== "CANCELED" && (
+                  room.status !== "FINISHED" && (
                     <Button
                       variant="Danger"
                       size="Large"
@@ -1219,8 +1216,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
 
               {/* Cancelar sala */}
               {room.status !== "LIVE" &&
-                room.status !== "FINISHED" &&
-                room.status !== "CANCELED" && (
+                room.status !== "FINISHED" && (
                   <Button
                     variant="Danger"
                     size="Large"

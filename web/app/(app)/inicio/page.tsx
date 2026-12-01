@@ -56,7 +56,6 @@ export default function InicioPage() {
   const nextRoom = rooms.find(
     (r) =>
       r.myStatus === "CONFIRMED" &&
-      r.status !== "CANCELED" &&
       r.status !== "FINISHED",
   );
 

@@ -17,7 +17,7 @@ function Stat({ label, value, hint, href }: { label: string; value: number | str
   return href ? <Link href={href}>{body}</Link> : body;
 }
 
-const ORDER = ["OPEN", "LOCKED", "DRAWN", "LIVE", "FINISHED", "CANCELED"];
+const ORDER = ["OPEN", "LOCKED", "DRAWN", "LIVE", "FINISHED"];
 
 export default function AdminOverviewPage() {
   const { data, error, isLoading } = useSWR<Overview>("/admin/overview", (p: string) => apiFetch<Overview>(p), { refreshInterval: 30_000 });

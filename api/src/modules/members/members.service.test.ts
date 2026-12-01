@@ -370,7 +370,7 @@ describe("approveMember — Regra 4", () => {
   });
 
   // Aprovar em sala cancelada/finalizada/em andamento não pode confirmar ninguém
-  it.each(["CANCELED", "FINISHED", "DRAWN", "LIVE"])(
+  it.each(["FINISHED", "DRAWN", "LIVE"])(
     "throws ROOM_NOT_OPEN (400) when the room is %s",
     async (status) => {
       const tx = makeTxMock({ playRole: "LINE" }, 0, { lineSlots: 10, goalkeeperSlots: 2, status });
@@ -890,14 +890,14 @@ describe("no player changes during a live match", () => {
     expect(prismaMock.roomMember.delete).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["DRAWN", "LIVE", "FINISHED", "CANCELED"])("rejecting a request is refused when the room is %s", async (status) => {
+  it.each(["DRAWN", "LIVE", "FINISHED"])("rejecting a request is refused when the room is %s", async (status) => {
     prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "PENDING", room: { status } }));
 
     await expect(rejectMember("org-1", "room-1", "member-1")).rejects.toMatchObject({ code: "ROOM_NOT_OPEN" });
     expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
   });
 
-  it.each(["FINISHED", "CANCELED"])("removing a player from a %s room is refused", async (status) => {
+  it.each(["FINISHED"])("removing a player from a %s room is refused", async (status) => {
     prismaMock.match.findFirst.mockResolvedValue(null);
     prismaMock.roomMember.findFirst.mockResolvedValue(fakeMember({ status: "CONFIRMED", room: { status } }));
 

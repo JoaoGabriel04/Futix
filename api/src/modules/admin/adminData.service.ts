@@ -12,7 +12,7 @@ function notFound(message: string, code: string): Error & { status: number; code
   return e;
 }
 
-const ROOM_STATUSES = ["OPEN", "LOCKED", "DRAWN", "LIVE", "CANCELED", "FINISHED"] as const;
+const ROOM_STATUSES = ["OPEN", "LOCKED", "DRAWN", "LIVE", "FINISHED"] as const;
 const MATCH_STATUSES = ["LIVE", "PAUSED", "FINISHED"] as const;
 type RoomStatus = (typeof ROOM_STATUSES)[number];
 type MatchStatus = (typeof MATCH_STATUSES)[number];

@@ -22,7 +22,6 @@ enum RoomStatus {
   LOCKED
   DRAWN
   LIVE
-  CANCELED
   FINISHED
 }
 

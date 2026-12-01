@@ -452,11 +452,11 @@ describe("cancelRoom — Regra 15 (cancelar exclui a sala)", () => {
     expect(prismaMock.room.delete).not.toHaveBeenCalled();
   });
 
-  it("refuses a room that is LIVE (ROOM_LIVE) or already finished/canceled (INVALID_STATUS) and deletes nothing", async () => {
+  it("refuses a room that is LIVE (ROOM_LIVE) or already finished (INVALID_STATUS) and deletes nothing", async () => {
     asOrganizer();
     prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "T", status: "LIVE" });
     await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_LIVE", status: 400 });
-    for (const status of ["FINISHED", "CANCELED"]) {
+    for (const status of ["FINISHED"]) {
       prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "T", status });
       await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "INVALID_STATUS", status: 400 });
     }
@@ -469,7 +469,7 @@ describe("cancelRoom — Regra 15 (cancelar exclui a sala)", () => {
     await expect(cancelRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_NOT_FOUND", status: 404 });
   });
 
-  it("DELETES the room (no CANCELED record is kept) under the room lock, and returns what was canceled", async () => {
+  it("DELETES the room (no record of a canceled room is kept) under the room lock, and returns what was canceled", async () => {
     asOrganizer();
     prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", title: "Terça", status: "OPEN" });
     prismaMock.roomMember.findMany.mockResolvedValue([]);
@@ -478,7 +478,7 @@ describe("cancelRoom — Regra 15 (cancelar exclui a sala)", () => {
     expect(prismaMock.room.update).not.toHaveBeenCalled();
     const sql = (prismaMock.$executeRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
     expect(sql).toContain("FOR UPDATE");
-    expect(result).toMatchObject({ id: "room-1", title: "Terça", status: "CANCELED" });
+    expect(result).toEqual({ id: "room-1", title: "Terça" });
   });
 
   it("tells everybody who was in or waiting for the room, on the room channel and on each personal channel", async () => {

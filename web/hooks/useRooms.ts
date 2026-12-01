@@ -28,6 +28,5 @@ export function useRooms() {
     keys.rooms,
     (path: string) => apiFetch<RoomSummary[]>(path),
   );
-  // A canceled room is history: it stays reachable by its link but leaves every list
-  return { rooms: (data ?? []).filter((r) => r.status !== "CANCELED"), isLoading, error, mutate };
+  return { rooms: data ?? [], isLoading, error, mutate };
 }

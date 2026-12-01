@@ -422,7 +422,7 @@ export async function unlockRoom(userId: string, roomId: string): Promise<Room> 
 export async function cancelRoom(
   userId: string,
   roomId: string,
-): Promise<{ id: string; title: string; status: "CANCELED" }> {
+): Promise<{ id: string; title: string }> {
   const member = await prisma.roomMember.findFirst({ where: { roomId, userId, role: "ORGANIZER" } });
   if (!member) throw makeError("Apenas o organizador pode cancelar a sala.", 403, "NOT_ORGANIZER");
 
@@ -435,8 +435,8 @@ export async function cancelRoom(
     if (found.status === "LIVE") {
       throw makeError("Não é possível cancelar uma sala em andamento.", 400, "ROOM_LIVE");
     }
-    if (found.status === "CANCELED" || found.status === "FINISHED") {
-      throw makeError("Não é possível cancelar uma sala já finalizada ou cancelada.", 400, "INVALID_STATUS");
+    if (found.status === "FINISHED") {
+      throw makeError("Não é possível cancelar uma sala já finalizada.", 400, "INVALID_STATUS");
     }
 
     const people = await tx.roomMember.findMany({
@@ -456,7 +456,7 @@ export async function cancelRoom(
     /* socket not initialised (tests) */
   }
 
-  return { id: room.id, title: room.title, status: "CANCELED" };
+  return { id: room.id, title: room.title };
 }
 
 export async function deleteRoom(userId: string, roomId: string): Promise<void> {
@@ -505,7 +505,7 @@ export async function finishRoom(userId: string, roomId: string): Promise<void> 
   if (room.status === "OPEN" || room.status === "LOCKED") {
     throw makeError("A sala ainda não foi iniciada.", 400, "ROOM_NOT_STARTED");
   }
-  if (room.status === "CANCELED" || room.status === "FINISHED") {
+  if (room.status === "FINISHED") {
     throw makeError("A sala já foi encerrada.", 409, "ROOM_ALREADY_ENDED");
   }
 
