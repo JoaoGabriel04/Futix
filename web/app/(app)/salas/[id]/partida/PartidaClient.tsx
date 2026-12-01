@@ -739,7 +739,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
             nameOf={resolveMemberName}
             levelOf={(p) => weights.find((w) => w.playerId === p)?.level}
             maxStarsPerTeam={room?.maxStarsPerTeam ?? 3}
-            onApplied={() => void mutateSession()}
+            onApplied={() => mutateSession()}
           />
         )}
       </div>

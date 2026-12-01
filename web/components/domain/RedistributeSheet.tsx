@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, X } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeftRight } from "lucide-react";
 import { toast } from "sonner";
 import { BottomSheet } from "../ui/BottomSheet";
 import { Button } from "../ui/Button";
@@ -21,79 +21,76 @@ interface RedistributeSheetProps {
   /** Player level (organizer only). Used for the chips and the star warning. */
   levelOf: (userId: string) => Level | undefined;
   maxStarsPerTeam: number;
-  onApplied: () => void;
-}
-
-interface Pending {
-  playerId: string;
-  withPlayerId: string;
+  /** Refresh the teams after a swap; the sheet shows the new teams once it resolves. */
+  onApplied: () => Promise<unknown> | void;
 }
 
 const teamTag = (t: SessionTeam) => (t.queuePosition === null ? "Em quadra" : `Fila ${t.queuePosition}`);
 
 /**
- * Manual redistribution between matches. Three taps per swap: the player, the team they go to, and who
- * comes back from that team (1 for 1, so team sizes never change). Swaps stack up in a list and only
- * reach the server on "Aplicar". A team with more stars than the room limit shows a warning, never a block.
+ * Manual redistribution between matches. Every team is on screen at once: tap one player, tap a player
+ * of ANOTHER team (the first player's own team is locked), then "Trocar". The swap is saved right away
+ * and the sheet stays open for the next one. Team sizes never change (1 for 1). A team that would end
+ * up with more stars than the room limit shows a warning, never a block.
  */
 export function RedistributeSheet({ open, onClose, roomId, teams, nameOf, levelOf, maxStarsPerTeam, onApplied }: RedistributeSheetProps) {
-  const [pending, setPending] = useState<Pending[]>([]);
   const [first, setFirst] = useState<string | null>(null);
-  const [targetTeamId, setTargetTeamId] = useState<string | null>(null);
+  const [second, setSecond] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // teams as they would be after the pending swaps
-  const preview = useMemo(() => {
-    const map = new Map(teams.map((t) => [t.id, t.playerIds.slice()]));
-    const teamOf = (p: string) => [...map.entries()].find(([, ids]) => ids.includes(p))?.[0];
-    for (const s of pending) {
-      const a = teamOf(s.playerId);
-      const b = teamOf(s.withPlayerId);
-      if (!a || !b) continue;
-      map.set(a, map.get(a)!.map((p) => (p === s.playerId ? s.withPlayerId : p)));
-      map.set(b, map.get(b)!.map((p) => (p === s.withPlayerId ? s.playerId : p)));
-    }
-    return teams.map((t) => ({ ...t, playerIds: map.get(t.id) ?? t.playerIds }));
-  }, [teams, pending]);
+  const ordered = [...teams].sort((a, b) => (a.queuePosition ?? 0) - (b.queuePosition ?? 0));
+  const teamOf = (p: string | null) => (p ? teams.find((t) => t.playerIds.includes(p)) : undefined);
+  const firstTeam = teamOf(first);
+  const secondTeam = teamOf(second);
 
-  const ordered = useMemo(
-    () => [...preview].sort((a, b) => (a.queuePosition ?? 0) - (b.queuePosition ?? 0)),
-    [preview],
-  );
-  const teamOfPlayer = (p: string) => preview.find((t) => t.playerIds.includes(p));
-  const firstTeam = first ? teamOfPlayer(first) : undefined;
-  const targetTeam = targetTeamId ? preview.find((t) => t.id === targetTeamId) : undefined;
-
-  const starWarnings = preview
-    .map((t) => ({ t, stars: t.playerIds.filter((p) => levelOf(p) === "STAR").length }))
-    .filter((x) => x.stars > maxStarsPerTeam);
-
-  function reset() {
-    setFirst(null);
-    setTargetTeamId(null);
+  // stars each of the two teams would have after the swap
+  let warning = "";
+  if (first && second && firstTeam && secondTeam) {
+    const starsAfter = (t: SessionTeam, out: string, inn: string) =>
+      t.playerIds.map((p) => (p === out ? inn : p)).filter((p) => levelOf(p) === "STAR").length;
+    const issues = [
+      { t: firstTeam, n: starsAfter(firstTeam, first, second) },
+      { t: secondTeam, n: starsAfter(secondTeam, second, first) },
+    ].filter((x) => x.n > maxStarsPerTeam);
+    warning = issues.map((x) => `${x.t.name} ficaria com ${x.n} craques (limite ${maxStarsPerTeam})`).join(" · ");
   }
+
+  function pick(p: string) {
+    if (saving) return;
+    const team = teamOf(p);
+    if (!first) return setFirst(p);
+    if (p === first) {
+      // tapping the first player again clears the selection
+      setFirst(null);
+      setSecond(null);
+      return;
+    }
+    if (team?.id === firstTeam?.id) return; // same team: locked
+    setSecond(p === second ? null : p);
+  }
+
+  function clear() {
+    setFirst(null);
+    setSecond(null);
+  }
+
   function close() {
     if (saving) return;
-    setPending([]);
-    reset();
+    clear();
     onClose();
   }
 
-  function choosePartner(withPlayerId: string) {
-    if (!first) return;
-    setPending((prev) => [...prev, { playerId: first, withPlayerId }]);
-    reset();
-  }
-
-  async function apply() {
+  async function swap() {
+    if (!first || !second) return;
     setSaving(true);
     try {
-      await apiFetch(`/rooms/${roomId}/team-swaps`, { method: "POST", body: JSON.stringify({ swaps: pending }) });
-      toast.success(pending.length === 1 ? "Troca feita." : `${pending.length} trocas feitas.`);
-      setPending([]);
-      reset();
-      onApplied();
-      onClose();
+      await apiFetch(`/rooms/${roomId}/team-swaps`, {
+        method: "POST",
+        body: JSON.stringify({ swaps: [{ playerId: first, withPlayerId: second }] }),
+      });
+      toast.success(`${nameOf(first)} e ${nameOf(second)} trocaram de time.`);
+      await onApplied();
+      clear();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -101,38 +98,33 @@ export function RedistributeSheet({ open, onClose, roomId, teams, nameOf, levelO
     }
   }
 
-  const playerChip = (p: string, onClick: () => void, selected = false) => {
-    const level = levelOf(p);
-    return (
-      <button
-        key={p}
-        type="button"
-        onClick={onClick}
-        className={`flex min-w-0 items-center gap-[var(--space-sm)] rounded-[var(--radius-md)] border p-[var(--space-md)] text-left transition-colors ${
-          selected ? "border-accent-default bg-accent-subtle" : "border-border-default bg-bg-raised hover:border-border-strong"
-        }`}
-      >
-        <span className="min-w-0 flex-1 text-body-strong text-text-primary"><MarqueeText>{nameOf(p)}</MarqueeText></span>
-        {level && <WeightChip level={level} />}
-      </button>
-    );
-  };
-
-  let step: "player" | "team" | "partner" = "player";
-  if (first && !targetTeam) step = "team";
-  if (first && targetTeam) step = "partner";
-
   return (
     <BottomSheet
       open={open}
       onClose={close}
       footer={
         <div className="flex flex-col gap-[var(--space-sm)]">
-          <Button variant="Primary" size="Large" className="w-full" disabled={pending.length === 0 || saving} onClick={() => void apply()}>
-            {saving ? "Aplicando..." : pending.length > 0 ? `Aplicar ${pending.length} troca${pending.length > 1 ? "s" : ""}` : "Aplicar trocas"}
+          {first && (
+            <div className="flex items-center gap-[var(--space-sm)] rounded-[var(--radius-md)] bg-bg-raised p-[var(--space-sm)]">
+              <span className="min-w-0 flex-1 text-caption-strong text-text-primary">
+                <MarqueeText>{nameOf(first)}</MarqueeText>
+              </span>
+              <ArrowLeftRight size={16} className="shrink-0 text-text-muted" aria-hidden />
+              <span className="min-w-0 flex-1 text-caption-strong text-text-primary">
+                {second ? <MarqueeText>{nameOf(second)}</MarqueeText> : <span className="text-text-muted">escolha o outro jogador</span>}
+              </span>
+            </div>
+          )}
+          {warning && (
+            <p role="status" className="text-caption-regular text-status-warning">
+              {warning}. Dá para trocar mesmo assim.
+            </p>
+          )}
+          <Button variant="Primary" size="Large" className="w-full" disabled={!first || !second || saving} onClick={() => void swap()}>
+            {saving ? "Trocando..." : "Trocar"}
           </Button>
-          <Button variant="Ghost" size="Large" className="w-full" onClick={close} disabled={saving}>
-            {pending.length > 0 ? "Cancelar" : "Fechar"}
+          <Button variant="Ghost" size="Large" className="w-full" onClick={first ? clear : close} disabled={saving}>
+            {first ? "Limpar seleção" : "Fechar"}
           </Button>
         </div>
       }
@@ -140,93 +132,48 @@ export function RedistributeSheet({ open, onClose, roomId, teams, nameOf, levelO
       <div className="flex flex-col gap-[var(--space-xs)]">
         <p className="text-heading-h2 text-text-primary">Redistribuir times</p>
         <p className="text-caption-regular text-text-secondary">
-          {step === "player" && "Toque no jogador que vai mudar de time."}
-          {step === "team" && `Para qual time vai ${first ? nameOf(first) : ""}?`}
-          {step === "partner" && `Quem do ${targetTeam?.name ?? "time"} vai para o ${firstTeam?.name ?? "time"}?`}
+          {!first
+            ? "Toque no primeiro jogador e depois em um jogador de outro time."
+            : !second
+              ? `Agora escolha quem troca com ${nameOf(first)}, de outro time.`
+              : "Confirme a troca."}
         </p>
       </div>
 
-      {pending.length > 0 && (
-        <div className="flex flex-col gap-[var(--space-xs)]">
-          <p className="text-overline text-text-muted">TROCAS ESCOLHIDAS</p>
-          {pending.map((s, i) => (
-            <div key={i} className="flex items-center gap-[var(--space-sm)] rounded-[var(--radius-md)] bg-bg-raised p-[var(--space-sm)]">
-              <span className="min-w-0 flex-1 text-caption-regular text-text-primary">
-                <MarqueeText>{nameOf(s.playerId)}</MarqueeText>
-              </span>
-              <ArrowLeftRight size={16} className="shrink-0 text-text-muted" aria-hidden />
-              <span className="min-w-0 flex-1 text-caption-regular text-text-primary">
-                <MarqueeText>{nameOf(s.withPlayerId)}</MarqueeText>
-              </span>
-              <button
-                type="button"
-                aria-label="Desfazer esta troca e as seguintes"
-                className="shrink-0 text-text-muted hover:text-text-primary"
-                onClick={() => setPending((prev) => prev.slice(0, i))}
-              >
-                <X size={16} />
-              </button>
+      <div className="flex max-h-[50vh] flex-col gap-[var(--space-md)] overflow-y-auto">
+        {ordered.map((t) => (
+          <div key={t.id} className="flex flex-col gap-[var(--space-xs)]">
+            <p className="text-body-strong text-text-primary">
+              {t.name} <span className="text-caption-regular text-text-muted">· {teamTag(t)}</span>
+            </p>
+            <div className="grid grid-cols-1 gap-[var(--space-xs)] sm:grid-cols-2">
+              {t.playerIds.map((p) => {
+                const selected = p === first || p === second;
+                const locked = !!first && p !== first && t.id === firstTeam?.id;
+                const level = levelOf(p);
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    disabled={locked || saving}
+                    aria-pressed={selected}
+                    onClick={() => pick(p)}
+                    className={`flex min-w-0 items-center gap-[var(--space-sm)] rounded-[var(--radius-md)] border p-[var(--space-md)] text-left transition-colors ${
+                      selected
+                        ? "border-accent-default bg-accent-subtle"
+                        : locked
+                          ? "cursor-not-allowed border-border-default bg-bg-raised opacity-40"
+                          : "border-border-default bg-bg-raised hover:border-border-strong"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 text-body-strong text-text-primary"><MarqueeText>{nameOf(p)}</MarqueeText></span>
+                    {level && <WeightChip level={level} />}
+                  </button>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      )}
-
-      {starWarnings.length > 0 && (
-        <p role="status" className="text-caption-regular text-status-warning">
-          {starWarnings.map((w) => `${w.t.name} ficaria com ${w.stars} craques (limite ${maxStarsPerTeam})`).join(" · ")}. Dá para aplicar mesmo assim.
-        </p>
-      )}
-
-      {step !== "player" && (
-        <button
-          type="button"
-          className="inline-flex items-center gap-[var(--space-xs)] self-start text-caption-regular text-text-secondary hover:text-text-primary"
-          onClick={() => (step === "partner" ? setTargetTeamId(null) : reset())}
-        >
-          <ArrowLeft size={14} aria-hidden /> Voltar
-        </button>
-      )}
-
-      <div className="flex max-h-[45vh] flex-col gap-[var(--space-md)] overflow-y-auto">
-        {step === "player" &&
-          ordered.map((t) => (
-            <div key={t.id} className="flex flex-col gap-[var(--space-xs)]">
-              <p className="text-body-strong text-text-primary">
-                {t.name} <span className="text-caption-regular text-text-muted">· {teamTag(t)}</span>
-              </p>
-              <div className="grid grid-cols-1 gap-[var(--space-xs)] sm:grid-cols-2">
-                {t.playerIds.map((p) => playerChip(p, () => setFirst(p)))}
-              </div>
-            </div>
-          ))}
-
-        {step === "team" &&
-          ordered
-            .filter((t) => t.id !== firstTeam?.id)
-            .map((t) => {
-              const stars = t.playerIds.filter((p) => levelOf(p) === "STAR").length;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTargetTeamId(t.id)}
-                  className="flex items-center gap-[var(--space-md)] rounded-[var(--radius-md)] border border-border-default bg-bg-raised p-[var(--space-md)] text-left hover:border-border-strong"
-                >
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-body-strong text-text-primary">{t.name}</span>
-                    <span className="text-caption-regular text-text-secondary">
-                      {teamTag(t)} · {t.playerIds.length} jogadores{levelOf(t.playerIds[0] ?? "") !== undefined ? ` · ${stars} craque${stars === 1 ? "" : "s"}` : ""}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-
-        {step === "partner" && targetTeam && (
-          <div className="grid grid-cols-1 gap-[var(--space-xs)] sm:grid-cols-2">
-            {targetTeam.playerIds.map((p) => playerChip(p, () => choosePartner(p)))}
           </div>
-        )}
+        ))}
       </div>
     </BottomSheet>
   );
