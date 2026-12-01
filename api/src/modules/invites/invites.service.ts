@@ -60,7 +60,8 @@ export async function createInvite(
     throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
   }
 
-  if (room.status !== "OPEN" && room.status !== "LOCKED") {
+  // Also after the draw: that is how somebody who was not on the list is brought in later
+  if (room.status !== "OPEN" && room.status !== "LOCKED" && room.status !== "DRAWN" && room.status !== "LIVE") {
     throw makeError("Não é possível criar convites para esta sala.", 400, "ROOM_INVALID_STATUS");
   }
 
@@ -181,11 +182,24 @@ export async function useInvite(
       if (!room) {
         throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
       }
-      if (room.status !== "OPEN") {
+      const started = room.status === "DRAWN" || room.status === "LIVE";
+      if (room.status !== "OPEN" && !started) {
         throw makeError("A sala não está aberta para novos membros.", 400, "ROOM_NOT_OPEN");
       }
 
-      if (room.requireApproval) {
+      if (started) {
+        // The teams already exist. The organizer vouched for this person by creating the invite, so they go
+        // straight onto the waitlist of THEIR role (line and goalkeeper lists are separate), from where the
+        // organizer puts them in place of an absent player (substitution).
+        const last = await tx.roomMember.aggregate({
+          where: { roomId: invite.roomId, playRole, status: "WAITLIST" },
+          _max: { waitlistPosition: true },
+        });
+        const waitFields = { role: "PLAYER" as const, playRole, status: "WAITLIST" as const, waitlistPosition: (last._max.waitlistPosition ?? 0) + 1, decidedAt: new Date(), decidedById: null, invitedById: invite.createdById };
+        joined = existingMember
+          ? await tx.roomMember.update({ where: { id: existingMember.id }, data: { ...waitFields, requestedAt: new Date() } })
+          : await tx.roomMember.create({ data: { roomId: invite.roomId, userId, ...waitFields } });
+      } else if (room.requireApproval) {
         const pendingFields = { role: "PLAYER" as const, playRole, status: "PENDING" as const, waitlistPosition: null, decidedAt: null, decidedById: null, invitedById: invite.createdById };
         joined = existingMember
           ? await tx.roomMember.update({ where: { id: existingMember.id }, data: { ...pendingFields, requestedAt: new Date() } })

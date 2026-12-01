@@ -822,3 +822,64 @@ export async function releaseCommunityRooms(communityId: string, userId: string,
     emitPromoted(room.id, result.promoted);
   }
 }
+
+/**
+ * "Chegou": undoes an absence (somebody marked NO_SHOW who in the end showed up).
+ *  - Before the draw: back to CONFIRMED when a place of their role is still free, otherwise to the end of
+ *    that role's waitlist (somebody took the place meanwhile).
+ *  - After the draw: back to CONFIRMED when they are still in a team; if they were left out of the draw
+ *    or already replaced, they wait (end of the waitlist of their role) and the organizer puts them in
+ *    place of an absent player with the substitution.
+ * Line players and goalkeepers are always counted separately. Never while a match is running.
+ */
+export async function markArrived(actorId: string, roomId: string, memberId: string): Promise<RoomMember> {
+  const member = await prisma.roomMember.findFirst({
+    where: { id: memberId, roomId },
+    include: { room: { select: { status: true } } },
+  });
+  if (!member) throw makeError("Membro não encontrado.", 404, "NOT_FOUND");
+  if (member.status !== "NO_SHOW") {
+    throw makeError("Só quem foi marcado como ausente pode ser marcado como presente.", 400, "INVALID_STATUS");
+  }
+  if (!["OPEN", "LOCKED", "DRAWN", "LIVE"].includes(member.room.status)) {
+    throw makeError("Não é possível marcar presença neste estado da sala.", 400, "INVALID_ROOM_STATUS");
+  }
+  const playRole = member.playRole as PlayRoleValue;
+
+  const updated = await roomTransaction(async (tx) => {
+    await lockRoomRow(tx, roomId);
+    await assertNoActiveMatch(tx, roomId);
+
+    let placement: { status: "CONFIRMED" | "WAITLIST"; waitlistPosition: number | null };
+    if (member.room.status === "OPEN" || member.room.status === "LOCKED") {
+      placement = await placeMember(tx, roomId, playRole);
+    } else {
+      const draw = await tx.draw.findFirst({
+        where: { roomId },
+        orderBy: { createdAt: "desc" },
+        select: { teams: { select: { playerIds: true } } },
+      });
+      const inATeam = draw?.teams.some((t) => t.playerIds.includes(member.userId)) ?? false;
+      if (inATeam) {
+        placement = { status: "CONFIRMED", waitlistPosition: null };
+      } else {
+        const last = await tx.roomMember.aggregate({
+          where: { roomId, playRole, status: "WAITLIST" },
+          _max: { waitlistPosition: true },
+        });
+        placement = { status: "WAITLIST", waitlistPosition: (last._max.waitlistPosition ?? 0) + 1 };
+      }
+    }
+
+    const row = await tx.roomMember.update({
+      where: { id: memberId },
+      data: { status: placement.status, waitlistPosition: placement.waitlistPosition, decidedAt: new Date(), decidedById: actorId },
+    });
+    await tx.memberAuditLog.create({ data: { roomId, memberId, actorId, action: "ARRIVED" } });
+    return row;
+  });
+
+  tryEmit(roomId, "member:updated", { memberId, status: updated.status });
+  if (updated.status === "WAITLIST") tryEmit(roomId, "waitlist:updated", { roomId });
+  return updated;
+}

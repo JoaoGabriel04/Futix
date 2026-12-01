@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
-    invite: { findUnique: vi.fn(), updateMany: vi.fn() },
+    invite: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     room: { findUnique: vi.fn() },
     roomMember: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), count: vi.fn(), aggregate: vi.fn() },
     $transaction: vi.fn(),
@@ -15,7 +15,7 @@ const { prismaMock } = vi.hoisted(() => {
 
 vi.mock("../../lib/prisma.js", () => ({ prisma: prismaMock }));
 
-import { useInvite } from "./invites.service.js";
+import { createInvite, useInvite } from "./invites.service.js";
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
 
@@ -172,5 +172,63 @@ describe("useInvite — joins respect room rules", () => {
     await expect(useInvite("token", "user-1")).rejects.toMatchObject({ code: "ALREADY_MEMBER", status: 409 });
     // the claim happened inside the same transaction, so the thrown error rolls it back
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("individual invite after the draw (room DRAWN or LIVE)", () => {
+  it.each(["DRAWN", "LIVE"])("a new person with an invite lands on the WAITLIST of the role they chose (%s room)", async (status) => {
+    prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+    prismaMock.room.findUnique.mockResolvedValue(openRoom({ status, requireApproval: true }));
+    prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: 3 } });
+    prismaMock.roomMember.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "m", ...data }));
+
+    await expect(useInvite("token", "user-1", "GOALKEEPER")).resolves.toEqual({ roomId: "room-1", status: "WAITLIST" });
+
+    expect(prismaMock.roomMember.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ status: "WAITLIST", waitlistPosition: 4, playRole: "GOALKEEPER", invitedById: "org-1", role: "PLAYER" }),
+    });
+    // the waitlist is numbered per ROLE: a goalkeeper never takes a line player place or the other way round
+    expect(prismaMock.roomMember.aggregate.mock.calls[0]![0].where).toMatchObject({ roomId: "room-1", playRole: "GOALKEEPER", status: "WAITLIST" });
+  });
+
+  it("the first one on an empty waitlist gets position 1", async () => {
+    prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+    prismaMock.room.findUnique.mockResolvedValue(openRoom({ status: "DRAWN" }));
+    prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: null } });
+    await useInvite("token", "user-1", "LINE");
+    expect(prismaMock.roomMember.create.mock.calls[0]![0].data.waitlistPosition).toBe(1);
+  });
+
+  it("someone who left or was rejected earlier comes back through the same row, on the waitlist", async () => {
+    prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+    prismaMock.room.findUnique.mockResolvedValue(openRoom({ status: "LIVE" }));
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "old", status: "LEFT" });
+    prismaMock.roomMember.aggregate.mockResolvedValue({ _max: { waitlistPosition: 0 } });
+    prismaMock.roomMember.update.mockResolvedValue({ id: "old", playRole: "LINE", status: "WAITLIST" });
+    await expect(useInvite("token", "user-1")).resolves.toEqual({ roomId: "room-1", status: "WAITLIST" });
+    expect(prismaMock.roomMember.create).not.toHaveBeenCalled();
+  });
+
+  it("a finished room, and a LOCKED one, still refuse the invite", async () => {
+    for (const status of ["FINISHED", "LOCKED"]) {
+      prismaMock.invite.findUnique.mockResolvedValue(validInvite());
+      prismaMock.room.findUnique.mockResolvedValue(openRoom({ status }));
+      await expect(useInvite("token", "user-1")).rejects.toMatchObject({ code: "ROOM_NOT_OPEN", status: 400 });
+    }
+  });
+});
+
+describe("createInvite statuses", () => {
+  const asOrganizer = () => prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m", role: "ORGANIZER", status: "CONFIRMED" });
+  it.each(["OPEN", "LOCKED", "DRAWN", "LIVE"])("an organizer can create an invite for a %s room", async (status) => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", status });
+    prismaMock.invite.create.mockResolvedValue({ id: "i", expiresAt: new Date() });
+    await expect(createInvite("org-1", "room-1")).resolves.toMatchObject({ id: "i" });
+  });
+  it("not for a finished room", async () => {
+    asOrganizer();
+    prismaMock.room.findUnique.mockResolvedValue({ id: "room-1", status: "FINISHED" });
+    await expect(createInvite("org-1", "room-1")).rejects.toMatchObject({ code: "ROOM_INVALID_STATUS" });
   });
 });

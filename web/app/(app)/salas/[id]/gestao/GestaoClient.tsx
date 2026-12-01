@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Info, MoreVertical, Trash2, Users, UserX } from "lucide-react";
+import { AbsentList } from "../../../../../components/domain/AbsentList";
 import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
 import { keys } from "../../../../../lib/keys";
 import { mutate as globalMutate } from "swr";
@@ -67,6 +68,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
 
   const [showStartSheet, setShowStartSheet] = useState(false);
   const [absentIds, setAbsentIds] = useState<Set<string>>(new Set());
+  const [arrivedLoading, setArrivedLoading] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -106,6 +108,9 @@ export function GestaoClient({ id }: GestaoClientProps) {
     .filter((m) => m.status === "WAITLIST")
     .slice()
     .sort((a, b) => (a.waitlistPosition ?? 0) - (b.waitlistPosition ?? 0));
+
+  // Marked absent (persisted). They can be put back with "Chegou".
+  const absentMembers = room.members.filter((m) => m.status === "NO_SHOW");
 
   const confirmedPlayers = room.members.filter(
     (m) => m.status === "CONFIRMED" && m.role !== "ORGANIZER",
@@ -232,6 +237,23 @@ export function GestaoClient({ id }: GestaoClientProps) {
       await weightsMutate();
     } finally {
       setPlayerMenuLoading(null);
+    }
+  }
+
+  async function handleArrived(memberId: string) {
+    setArrivedLoading(memberId);
+    try {
+      const m = await apiFetch<{ status: string }>(`/rooms/${id}/members/${memberId}/mark-arrived`, { method: "POST" });
+      await mutate();
+      if (m.status === "WAITLIST") {
+        toast.info("Chegou, mas a vaga já foi ocupada: entrou na lista de espera. Coloque no lugar de um ausente.", { duration: 7000 });
+      } else {
+        toast.success("Presença registrada.");
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setArrivedLoading(null);
     }
   }
 
@@ -718,6 +740,9 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     ))}
                   </>
                 )}
+                {isOrgOrCoOrg && (
+                  <AbsentList members={absentMembers} loadingId={arrivedLoading} onArrived={(mid) => void handleArrived(mid)} />
+                )}
               </div>
             )}
 
@@ -1089,6 +1114,10 @@ export function GestaoClient({ id }: GestaoClientProps) {
                     ))}
                   </div>
                 </section>
+              )}
+
+              {isOrgOrCoOrg && (
+                <AbsentList members={absentMembers} loadingId={arrivedLoading} onArrived={(mid) => void handleArrived(mid)} />
               )}
             </div>
 

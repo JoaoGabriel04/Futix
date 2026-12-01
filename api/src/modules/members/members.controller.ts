@@ -8,6 +8,7 @@ import {
   promoteMember,
   removeMember,
   markAbsent,
+  markArrived,
   substitutePlayer,
   addCoOrganizer,
   removeCoOrganizer,
@@ -162,6 +163,26 @@ export async function handleRemove(
   try {
     await removeMember(req.userId, roomId, memberId);
     res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function handleMarkArrived(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const roomId = req.params["id"];
+  const memberId = req.params["memberId"];
+
+  if (!roomId || !memberId) {
+    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "ID da sala ou membro ausente." } });
+    return;
+  }
+
+  try {
+    res.status(200).json(await markArrived(req.userId, roomId, memberId));
   } catch (err) {
     next(err);
   }
