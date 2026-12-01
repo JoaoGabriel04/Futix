@@ -11,6 +11,8 @@ export const registerSchema = z.object({
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  // Six-digit code of the authenticator app: only the administrator account uses it
+  totp: z.string().trim().max(12).optional(),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;

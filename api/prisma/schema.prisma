@@ -120,6 +120,7 @@ model User {
   sessionVersion       Int               @default(0)
   // The single Futix administrator account. Never set by any route: only scripts/create-admin.ts.
   isAdmin              Boolean           @default(false)
+  adminSecurity        AdminSecurity?
 
   @@unique([provider, providerId])
   @@index([email])
@@ -280,6 +281,19 @@ model MemberAuditLog {
   room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   @@index([roomId, memberId])
+}
+
+// Security state of the administrator account: login lockout and two-factor authentication.
+// Its own table so that no query returning a User can carry the (encrypted) 2FA key.
+model AdminSecurity {
+  userId        String    @id
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  totpEnabled   Boolean   @default(false)
+  totpSecretEnc String?
+  totpLastStep  Int?
+  failedLogins  Int       @default(0)
+  lockedUntil   DateTime?
+  updatedAt     DateTime  @updatedAt
 }
 
 // What a Futix administrator did (kept even if the community is later deleted)

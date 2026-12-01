@@ -5,11 +5,11 @@ import { apiFetch } from "../lib/api";
 
 /** True only for the Futix administrator. The API answers 404 to everybody else, which is "not admin" here. */
 export function useAdmin() {
-  const { data, error, isLoading } = useSWR<{ admin: true }>("/admin/me", (p: string) => apiFetch<{ admin: true }>(p), {
+  const { data, error, isLoading } = useSWR<{ admin: true; twoFactor: boolean }>("/admin/me", (p: string) => apiFetch<{ admin: true; twoFactor: boolean }>(p), {
     shouldRetryOnError: false,
     revalidateOnFocus: false,
   });
-  return { isAdmin: !!data && !error, isLoading };
+  return { isAdmin: !!data && !error, twoFactor: data?.twoFactor === true, isLoading };
 }
 
 export type Paged<T> = { items: T[]; total: number; page: number; pageSize: number };

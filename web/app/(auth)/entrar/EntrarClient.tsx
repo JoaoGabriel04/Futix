@@ -23,6 +23,9 @@ export function EntrarClient() {
   const oauthError = searchParams.get("error");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // The administrator account asks for the authenticator code after the password
+  const [needsCode, setNeedsCode] = useState(false);
+  const [totp, setTotp] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,7 +38,7 @@ export function EntrarClient() {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, ...(needsCode && totp.trim() ? { totp: totp.trim() } : {}) }),
       });
 
       if (response.ok) {
@@ -48,6 +51,15 @@ export function EntrarClient() {
 
       if (response.status === 401 && code === "INVALID_CREDENTIALS") {
         setError("E-mail ou senha incorretos");
+      } else if (response.status === 401 && code === "TOTP_REQUIRED") {
+        setNeedsCode(true);
+        setError("Digite o código de 6 dígitos do aplicativo autenticador.");
+      } else if (response.status === 401 && code === "TOTP_INVALID") {
+        setNeedsCode(true);
+        setTotp("");
+        setError("Código inválido ou já usado. Use o código atual do aplicativo.");
+      } else if (response.status === 429 && code === "ACCOUNT_LOCKED") {
+        setError(data?.error?.message ?? "Conta bloqueada por tentativas demais. Tente mais tarde.");
       } else if (response.status === 429) {
         setError("Muitas tentativas. Tente novamente em 15 minutos.");
       } else {
@@ -190,6 +202,21 @@ export function EntrarClient() {
                   setError(null);
                 }}
               />
+              {needsCode && (
+                <Input
+                  label="Código do autenticador"
+                  id="totp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={7}
+                  placeholder="000000"
+                  value={totp}
+                  onChange={(e) => {
+                    setTotp(e.target.value);
+                    setError(null);
+                  }}
+                />
+              )}
             </div>
 
             {/* Esqueci minha senha — oculto (R44) */}

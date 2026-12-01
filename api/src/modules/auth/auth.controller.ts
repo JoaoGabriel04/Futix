@@ -2,7 +2,8 @@ import type { Request, Response } from "express";
 import { env } from "../../env.js";
 import { signAccess, signLink, signRefresh, verifyToken } from "../../lib/jwt.js";
 import { registerSchema, loginSchema } from "./auth.schema.js";
-import { registerWithEmail, loginWithEmail } from "./auth.service.js";
+import { registerWithEmail } from "./auth.service.js";
+import { loginWithSecondFactor } from "../admin/adminLogin.js";
 import { prisma } from "../../lib/prisma.js";
 
 export async function handleRegister(req: Request, res: Response): Promise<void> {
@@ -15,7 +16,7 @@ export async function handleRegister(req: Request, res: Response): Promise<void>
 
 export async function handleLogin(req: Request, res: Response): Promise<void> {
   const body = loginSchema.parse(req.body);
-  const user = await loginWithEmail(body.email, body.password);
+  const user = await loginWithSecondFactor(body.email, body.password, body.totp);
   const accessToken = signAccess(user.id, user.sessionVersion);
   const refreshToken = signRefresh(user.id, user.sessionVersion);
   res.json({ user, accessToken, refreshToken });

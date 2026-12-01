@@ -8,6 +8,7 @@
     "build": "prisma generate && tsc -p tsconfig.build.json && prisma migrate deploy",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "admin:2fa-reset": "node --env-file=.env --import=tsx/esm scripts/reset-admin-2fa.ts",
     "admin:create": "node --env-file=.env --import=tsx/esm scripts/create-admin.ts",
     "test": "vitest run",
     "test:watch": "vitest"

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { BadgeCheck, LayoutDashboard, LogOut, MonitorSmartphone, Trophy, Users, UsersRound, History, Swords } from "lucide-react";
 import { useAdmin, useIsDesktop } from "../../hooks/useAdmin";
+import { TwoFactorSetup } from "./TwoFactorSetup";
 
 const NAV = [
   { href: "/admin", label: "Visão geral", Icon: LayoutDashboard, exact: true },
@@ -32,7 +33,7 @@ function FullScreenMessage({ title, text, icon }: { title: string; text: string;
 export function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() ?? "";
-  const { isAdmin, isLoading } = useAdmin();
+  const { isAdmin, twoFactor, isLoading } = useAdmin();
   const desktop = useIsDesktop();
 
   if (isLoading || desktop === null) return <div className="min-h-dvh bg-bg-app" />;
@@ -46,6 +47,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
       />
     );
   }
+
+  // Two-factor is mandatory: until it is on, the panel shows only the enrolment
+  if (!twoFactor) return <TwoFactorSetup />;
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
