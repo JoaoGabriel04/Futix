@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock = {
     room: { findMany: vi.fn(), findUnique: vi.fn() },
+    communityMember: { findUnique: vi.fn() },
     roomMember: { findFirst: vi.fn(), findMany: vi.fn(), delete: vi.fn(), update: vi.fn(), count: vi.fn() },
     memberAuditLog: { create: vi.fn() },
     $transaction: vi.fn(),
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
   prismaMock.roomMember.findMany.mockResolvedValue([]);
+  prismaMock.communityMember.findUnique.mockResolvedValue({ status: "LEFT" });
   prismaMock.room.findUnique.mockResolvedValue({ status: "OPEN", autoPromote: false, lineSlots: 8, goalkeeperSlots: 2 });
 });
 
@@ -71,5 +73,16 @@ describe("releaseCommunityRooms (someone leaves or is removed from a community)"
     prismaMock.roomMember.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(row("CONFIRMED"));
     await expect(releaseCommunityRooms("c1", "u1", "actor")).resolves.toBeUndefined();
     expect(prismaMock.roomMember.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("releaseCommunityRooms re-checks under the room lock that the person really is out", () => {
+  it("someone who is an ACTIVE member of the community again (re-joined, or became president meanwhile) keeps their places", async () => {
+    prismaMock.room.findMany.mockResolvedValue([room("MEMBERS_ONLY")]);
+    prismaMock.roomMember.findFirst.mockResolvedValue(row("CONFIRMED"));
+    prismaMock.communityMember.findUnique.mockResolvedValue({ status: "ACTIVE" });
+    await releaseCommunityRooms("c1", "u1", "actor");
+    expect(prismaMock.roomMember.update).not.toHaveBeenCalled();
+    expect(prismaMock.roomMember.delete).not.toHaveBeenCalled();
   });
 });

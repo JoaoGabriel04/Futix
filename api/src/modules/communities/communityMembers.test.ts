@@ -198,6 +198,14 @@ describe("leaving or being removed frees the places in the community's future ro
     expect(releaseMock).toHaveBeenCalledWith("c1", "m", "c");
   });
 
+  it("nothing is released when the update matched no row (e.g. a transfer of the presidency won the race)", async () => {
+    members({ u1: mem("u1", "MEMBER"), c: mem("c", "COORDINATOR"), m: mem("m", "MEMBER") });
+    prismaMock.communityMember.updateMany.mockResolvedValue({ count: 0 });
+    await leaveCommunity("u1", "fut");
+    await removeCommunityMember("c", "fut", "m");
+    expect(releaseMock).not.toHaveBeenCalled();
+  });
+
   it("a failure while releasing rooms does not undo the removal (it is logged, not thrown)", async () => {
     members({ c: mem("c", "COORDINATOR"), m: mem("m", "MEMBER") });
     releaseMock.mockRejectedValue(new Error("boom"));

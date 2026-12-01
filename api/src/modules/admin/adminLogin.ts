@@ -1,33 +1,19 @@
 import type { User } from "@prisma/client";
-import { prisma } from "../../lib/prisma.js";
 import { loginWithEmail } from "../auth/auth.service.js";
-import { assertAdminNotLocked, recordAdminLoginFailure, recordAdminLoginSuccess, requireAdminSecondFactor } from "./adminSecurity.js";
+import { recordAdminLoginSuccess, requireAdminSecondFactor } from "./adminSecurity.js";
 
 /**
- * E-mail + password login with the extra rules of the administrator account: a lockout after repeated
- * failures and the two-factor code. Ordinary players take exactly the same path as before (nothing here
- * is counted against them: a lockout on normal accounts would let anyone lock anybody out).
+ * E-mail + password login with the extra rule of the administrator account: the two-factor code.
+ * Nothing about the admin is looked up or revealed BEFORE the password is right, so a wrong password
+ * gets the same generic answer whoever the e-mail belongs to. Ordinary players take exactly the same
+ * path as before.
  */
 export async function loginWithSecondFactor(
   email: string,
   password: string,
   totp: string | undefined,
 ): Promise<Omit<User, "passwordHash">> {
-  const admin = await prisma.user.findFirst({
-    where: { email: { equals: email.trim(), mode: "insensitive" }, isAdmin: true },
-    select: { id: true },
-  });
-
-  // Before the password: a locked account is not tried at all, so the lock cannot be used to test passwords
-  if (admin) await assertAdminNotLocked(admin.id);
-
-  let user: Omit<User, "passwordHash">;
-  try {
-    user = await loginWithEmail(email, password);
-  } catch (err) {
-    if (admin && (err as { code?: string }).code === "INVALID_CREDENTIALS") await recordAdminLoginFailure(admin.id);
-    throw err;
-  }
+  const user = await loginWithEmail(email, password);
 
   if (user.isAdmin) {
     await requireAdminSecondFactor(user.id, totp);

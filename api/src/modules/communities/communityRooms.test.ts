@@ -163,6 +163,16 @@ describe("getRoom keeps the roster of a private community room private", () => {
     expect(r.title ?? "x").toBeDefined();
   });
 
+  it("somebody whose room row is LEFT or REJECTED is not in the room: still no roster", async () => {
+    for (const status of ["LEFT", "REJECTED"]) {
+      const old = { ...confirmed, id: "m9", userId: "gone", role: "PLAYER", status, user: { ...confirmed.user, id: "gone" } };
+      prismaMock.room.findUnique.mockResolvedValue(privateRoom([confirmed, old]));
+      prismaMock.communityMember.findUnique.mockResolvedValue(null);
+      const r = await getRoom("r1", "gone");
+      expect(r.members.filter((m) => m.userId !== "gone")).toEqual([]);
+    }
+  });
+
   it("an active member of the community sees the roster", async () => {
     prismaMock.room.findUnique.mockResolvedValue(privateRoom([confirmed]));
     prismaMock.communityMember.findUnique.mockResolvedValue({ status: "ACTIVE" });

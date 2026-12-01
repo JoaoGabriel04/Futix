@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { mutate } from "swr";
 import { toast } from "sonner";
 import { ShieldCheck } from "lucide-react";
 import { Button } from "../ui/Button";
@@ -31,8 +30,10 @@ export function TwoFactorSetup() {
     setBusy(true);
     try {
       await apiFetch("/admin/2fa/enable", { method: "POST", body: JSON.stringify({ code }) });
-      toast.success("Verificação em duas etapas ativada.");
-      await mutate("/admin/me");
+      // Every session was ended on purpose (one opened before 2FA must not survive): sign in again, now with the code
+      await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+      toast.success("Verificação em duas etapas ativada. Entre de novo, agora com o código.", { duration: 8000 });
+      window.location.href = "/entrar";
     } catch (e) {
       toast.error((e as Error).message);
     } finally {

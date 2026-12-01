@@ -113,12 +113,13 @@ export async function leaveCommunity(userId: string, slug: string): Promise<void
   if (me.role === "PRESIDENT") {
     throw makeError("Transfira a presidência para outro membro antes de sair.", 400, "PRESIDENT_MUST_TRANSFER");
   }
-  await prisma.communityMember.updateMany({
+  const left = await prisma.communityMember.updateMany({
     // never a row that holds the PRESIDENT role: a transfer racing with this leave must not strand the role
     where: { communityId: community.id, userId, status: { in: ["ACTIVE", "PENDING"] }, role: { not: "PRESIDENT" } },
     data: { status: "LEFT", decidedAt: new Date() },
   });
-  await releaseRoomsSafely(community.id, userId, userId);
+  // Only when the person really left: a racing transfer of the presidency matches no row
+  if (left.count === 1) await releaseRoomsSafely(community.id, userId, userId);
 }
 
 export async function removeCommunityMember(actorId: string, slug: string, targetUserId: string): Promise<void> {
@@ -133,11 +134,11 @@ export async function removeCommunityMember(actorId: string, slug: string, targe
   if (actor.role === "COORDINATOR" && target.role !== "MEMBER") {
     throw makeError("Coordenadores só podem remover membros comuns.", 403, "NOT_ALLOWED");
   }
-  await prisma.communityMember.updateMany({
+  const removed = await prisma.communityMember.updateMany({
     where: { communityId: community.id, userId: targetUserId, status: "ACTIVE", role: { not: "PRESIDENT" } },
     data: { status: "REMOVED", decidedAt: new Date(), decidedById: actorId },
   });
-  await releaseRoomsSafely(community.id, targetUserId, actorId);
+  if (removed.count === 1) await releaseRoomsSafely(community.id, targetUserId, actorId);
 }
 
 export async function setCoordinator(actorId: string, slug: string, targetUserId: string, on: boolean): Promise<void> {

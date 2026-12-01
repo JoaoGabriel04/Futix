@@ -791,6 +791,13 @@ export async function releaseCommunityRooms(communityId: string, userId: string,
         where: { roomId: room.id, userId, role: "PLAYER", status: { in: [...ACTIVE] } },
       });
       if (!m) return { changed: false, memberId: "", promoted: [] as string[] };
+      // Re-check under the room lock: somebody who is an active member again (re-joined, or became
+      // president while this ran) must keep their places
+      const still = await tx.communityMember.findUnique({
+        where: { communityId_userId: { communityId, userId } },
+        select: { status: true },
+      });
+      if (still?.status === "ACTIVE") return { changed: false, memberId: m.id, promoted: [] as string[] };
       const playRole = m.playRole as PlayRoleValue;
 
       if (m.status === "PENDING") {

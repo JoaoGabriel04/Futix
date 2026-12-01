@@ -1,18 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
-  prismaMock: {
+const { prismaMock } = vi.hoisted(() => {
+  const prismaMock = {
     adminSecurity: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-  },
-}));
+    user: { update: vi.fn() },
+    $queryRaw: vi.fn(),
+    $transaction: vi.fn(),
+  };
+  // array form: run the operations (they are already promises)
+  prismaMock.$transaction.mockImplementation(async (ops: Promise<unknown>[]) => Promise.all(ops));
+  return { prismaMock };
+});
 vi.mock("../../lib/prisma.js", () => ({ prisma: prismaMock }));
 vi.mock("../../env.js", () => ({ env: { JWT_SECRET: "test-secret-key-that-is-long-enough-for-validation" } }));
 
 import { encryptSecret } from "../../lib/secretBox.js";
 import { base32Encode, totpAt } from "../../lib/totp.js";
 import {
-  assertAdminNotLocked, beginTotpSetup, enableTotp, getTwoFactorState, recordAdminLoginFailure,
-  recordAdminLoginSuccess, requireAdminSecondFactor, resetTotp,
+  beginTotpSetup, enableTotp, getTwoFactorState, recordAdminLoginSuccess, requireAdminSecondFactor, resetTotp,
 } from "./adminSecurity.js";
 
 const SECRET = base32Encode(Buffer.from("12345678901234567890"));
@@ -21,28 +26,55 @@ const code = (s = step()) => totpAt(SECRET, s);
 const enrolled = (o: Record<string, unknown> = {}) => ({
   userId: "adm", totpEnabled: true, totpSecretEnc: encryptSecret(SECRET), totpLastStep: null, failedLogins: 0, lockedUntil: null, ...o,
 });
+/** The atomic claim answers with the new attempt counter, or with no row when the account is locked */
+const claim = (failedLogins: number | null) => prismaMock.$queryRaw.mockResolvedValue(failedLogins === null ? [] : [{ failedLogins }]);
 
 beforeEach(() => {
   vi.resetAllMocks();
+  prismaMock.$transaction.mockImplementation(async (ops: Promise<unknown>[]) => Promise.all(ops));
   prismaMock.adminSecurity.updateMany.mockResolvedValue({ count: 1 });
+  claim(1);
 });
 
-describe("lockout after repeated failures", () => {
-  it("a locked account is refused with 429 ACCOUNT_LOCKED before anything is checked", async () => {
-    prismaMock.adminSecurity.findUnique.mockResolvedValue({ lockedUntil: new Date(Date.now() + 5 * 60_000) });
-    await expect(assertAdminNotLocked("adm")).rejects.toMatchObject({ status: 429, code: "ACCOUNT_LOCKED" });
+describe("requireAdminSecondFactor (at login, after the password was right)", () => {
+  it("not enrolled yet: passes without touching the counter (the panel itself forces enrolment)", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(null);
+    await expect(requireAdminSecondFactor("adm", undefined)).resolves.toBeUndefined();
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled({ totpEnabled: false }));
+    await expect(requireAdminSecondFactor("adm", "123456")).resolves.toBeUndefined();
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it("an expired lock, no record, or no lock lets it through", async () => {
-    prismaMock.adminSecurity.findUnique.mockResolvedValueOnce({ lockedUntil: new Date(Date.now() - 1000) });
-    await expect(assertAdminNotLocked("adm")).resolves.toBeUndefined();
-    prismaMock.adminSecurity.findUnique.mockResolvedValueOnce(null);
-    await expect(assertAdminNotLocked("adm")).resolves.toBeUndefined();
+  it("enrolled and no code given: 401 TOTP_REQUIRED, and nothing is counted", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
+    await expect(requireAdminSecondFactor("adm", undefined)).rejects.toMatchObject({ status: 401, code: "TOTP_REQUIRED" });
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it("the 5th failure locks the account for 15 minutes and resets the counter", async () => {
-    prismaMock.adminSecurity.upsert.mockResolvedValue({ failedLogins: 5 });
-    await recordAdminLoginFailure("adm");
+  it("the attempt is claimed ATOMICALLY before the code is checked (a burst of parallel guesses cannot all pass)", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
+    await requireAdminSecondFactor("adm", code());
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (prismaMock.$queryRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
+    expect(sql).toContain("INSERT INTO \"AdminSecurity\"");
+    expect(sql).toContain("ON CONFLICT");
+    expect(sql).toContain("\"lockedUntil\" IS NULL OR");
+    expect(sql).toContain("RETURNING");
+    // the claim happens before the step is recorded
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(prismaMock.adminSecurity.updateMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("an account that is locked (the claim returns no row) answers 429 ACCOUNT_LOCKED and the code is never checked", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
+    claim(null);
+    await expect(requireAdminSecondFactor("adm", code())).rejects.toMatchObject({ status: 429, code: "ACCOUNT_LOCKED" });
+    expect(prismaMock.adminSecurity.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the attempt that goes over 5 locks the account for 15 minutes and is refused", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
+    claim(6);
+    await expect(requireAdminSecondFactor("adm", code())).rejects.toMatchObject({ status: 429, code: "ACCOUNT_LOCKED" });
     const data = prismaMock.adminSecurity.update.mock.calls[0]![0].data;
     expect(data.failedLogins).toBe(0);
     const ms = data.lockedUntil.getTime() - Date.now();
@@ -50,37 +82,15 @@ describe("lockout after repeated failures", () => {
     expect(ms).toBeLessThanOrEqual(15 * 60_000);
   });
 
-  it("fewer than 5 failures only count", async () => {
-    prismaMock.adminSecurity.upsert.mockResolvedValue({ failedLogins: 4 });
-    await recordAdminLoginFailure("adm");
-    expect(prismaMock.adminSecurity.update).not.toHaveBeenCalled();
-  });
-
-  it("a success clears the counter and any lock", async () => {
-    await recordAdminLoginSuccess("adm");
-    expect(prismaMock.adminSecurity.updateMany.mock.calls[0]![0]).toMatchObject({ data: { failedLogins: 0, lockedUntil: null } });
-  });
-});
-
-describe("requireAdminSecondFactor (at login)", () => {
-  it("not enrolled yet: passes (the panel itself forces enrolment)", async () => {
-    prismaMock.adminSecurity.findUnique.mockResolvedValue(null);
-    await expect(requireAdminSecondFactor("adm", undefined)).resolves.toBeUndefined();
-    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled({ totpEnabled: false }));
-    await expect(requireAdminSecondFactor("adm", undefined)).resolves.toBeUndefined();
-  });
-
-  it("enrolled and no code given: 401 TOTP_REQUIRED, and it is NOT counted as a failed attempt", async () => {
+  it("the 5th attempt is still allowed", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
-    await expect(requireAdminSecondFactor("adm", undefined)).rejects.toMatchObject({ status: 401, code: "TOTP_REQUIRED" });
-    expect(prismaMock.adminSecurity.upsert).not.toHaveBeenCalled();
+    claim(5);
+    await expect(requireAdminSecondFactor("adm", code())).resolves.toBeUndefined();
   });
 
-  it("a wrong code: 401 TOTP_INVALID and counts as a failed attempt", async () => {
+  it("a wrong code: 401 TOTP_INVALID (it already counted when it was claimed)", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
-    prismaMock.adminSecurity.upsert.mockResolvedValue({ failedLogins: 1 });
     await expect(requireAdminSecondFactor("adm", "000000")).rejects.toMatchObject({ status: 401, code: "TOTP_INVALID" });
-    expect(prismaMock.adminSecurity.upsert).toHaveBeenCalled();
   });
 
   it("the right code passes and records its step (conditionally, so it cannot be replayed)", async () => {
@@ -93,15 +103,28 @@ describe("requireAdminSecondFactor (at login)", () => {
 
   it("a code whose step was already used is refused", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled({ totpLastStep: step() }));
-    prismaMock.adminSecurity.upsert.mockResolvedValue({ failedLogins: 1 });
     await expect(requireAdminSecondFactor("adm", code())).rejects.toMatchObject({ code: "TOTP_INVALID" });
   });
 
   it("two simultaneous logins with the same code: the second loses the conditional update and is refused", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
     prismaMock.adminSecurity.updateMany.mockResolvedValue({ count: 0 });
-    prismaMock.adminSecurity.upsert.mockResolvedValue({ failedLogins: 1 });
     await expect(requireAdminSecondFactor("adm", code())).rejects.toMatchObject({ code: "TOTP_INVALID" });
+  });
+
+  it("a full success clears the counter and any lock", async () => {
+    await recordAdminLoginSuccess("adm");
+    expect(prismaMock.adminSecurity.updateMany.mock.calls[0]![0]).toMatchObject({ data: { failedLogins: 0, lockedUntil: null } });
+  });
+});
+
+describe("the failure counter decays", () => {
+  it("the claim restarts the counter at 1 when the last failure is older than the 15-minute window", async () => {
+    prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled());
+    await requireAdminSecondFactor("adm", code());
+    const sql = (prismaMock.$queryRaw.mock.calls[0]![0] as TemplateStringsArray).join("?");
+    expect(sql).toMatch(/lastFailedAt.*< now\(\) - interval '15 minutes'/s);
+    expect(sql).toContain("THEN 1");
   });
 });
 
@@ -121,16 +144,19 @@ describe("enrolment", () => {
     await expect(beginTotpSetup("adm", "a@b.com")).rejects.toMatchObject({ status: 409, code: "TOTP_ALREADY_ENABLED" });
   });
 
-  it("enable needs a correct code from the app; then it is on and the step is recorded", async () => {
+  it("enable needs a correct code; then it is on, the step is recorded and EVERY existing session is ended", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled({ totpEnabled: false }));
     await enableTotp("adm", code());
     expect(prismaMock.adminSecurity.update.mock.calls[0]![0].data).toMatchObject({ totpEnabled: true, totpLastStep: step() });
+    // a session opened with the password alone, before 2FA, must not survive turning it on
+    expect(prismaMock.user.update.mock.calls[0]![0]).toMatchObject({ where: { id: "adm" }, data: { sessionVersion: { increment: 1 } } });
   });
 
-  it("enable with a wrong code is refused and stays off", async () => {
+  it("enable with a wrong code is refused, stays off and ends no session", async () => {
     prismaMock.adminSecurity.findUnique.mockResolvedValue(enrolled({ totpEnabled: false }));
     await expect(enableTotp("adm", "000000")).rejects.toMatchObject({ status: 400, code: "TOTP_INVALID" });
     expect(prismaMock.adminSecurity.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 
   it("enable without a prior setup is refused", async () => {
@@ -138,9 +164,10 @@ describe("enrolment", () => {
     await expect(enableTotp("adm", "123456")).rejects.toMatchObject({ code: "TOTP_NOT_STARTED" });
   });
 
-  it("reset clears the key and turns 2FA off (used by the recovery script)", async () => {
+  it("reset clears the key, turns 2FA off, clears the lock and ends every session (recovery script)", async () => {
     await resetTotp("adm");
-    expect(prismaMock.adminSecurity.updateMany.mock.calls[0]![0].data).toMatchObject({ totpEnabled: false, totpSecretEnc: null, totpLastStep: null });
+    expect(prismaMock.adminSecurity.updateMany.mock.calls[0]![0].data).toMatchObject({ totpEnabled: false, totpSecretEnc: null, totpLastStep: null, failedLogins: 0, lockedUntil: null });
+    expect(prismaMock.user.update.mock.calls[0]![0]).toMatchObject({ where: { id: "adm" }, data: { sessionVersion: { increment: 1 } } });
   });
 
   it("getTwoFactorState reports whether 2FA is on", async () => {

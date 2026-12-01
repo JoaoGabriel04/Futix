@@ -218,9 +218,11 @@ export async function getRoom(roomId: string, userId: string): Promise<RoomDetai
 
   // The roster of a room of a PRIVATE community is for people in the room or in the community: anyone
   // else holding the link sees the room (to ask for a place) but not who is in it.
+  // (a LEFT or REJECTED row means they are no longer in the room)
+  const inRoom = myMember !== null && ["CONFIRMED", "WAITLIST", "PENDING"].includes(myMember.status);
   const hideRoster =
     !isStaff &&
-    myMember === null &&
+    !inRoom &&
     room.community?.visibility === "PRIVATE" &&
     (await prisma.communityMember.findUnique({
       where: { communityId_userId: { communityId: room.community.id, userId } },
