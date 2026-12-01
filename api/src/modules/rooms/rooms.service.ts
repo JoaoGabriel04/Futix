@@ -277,7 +277,9 @@ export async function updateRoom(
     (rulesData.matchMinutes !== undefined ||
       rulesData.winnerRule !== undefined ||
       rulesData.maxStarsPerTeam !== undefined ||
-      rulesData.autoPromote !== undefined);
+      rulesData.autoPromote !== undefined ||
+      rulesData.rotationMode !== undefined ||
+      rulesData.rotationSwapCount !== undefined);
 
   if (!hasFormatFields && !hasRulesFields) {
     throw makeError("Nenhum campo para atualizar.", 400, "NO_FIELDS");
@@ -334,7 +336,14 @@ export async function updateRoom(
 
   // Rules fields: OPEN, LOCKED, or DRAWN only
   if (hasRulesFields) {
-    const allowed = ["OPEN", "LOCKED", "DRAWN"] as const;
+    // The redistribution after each match can still be adjusted while the room is live; the other
+    // rules are frozen once the matches start.
+    const onlyRotation =
+      rulesData?.matchMinutes === undefined &&
+      rulesData?.winnerRule === undefined &&
+      rulesData?.maxStarsPerTeam === undefined &&
+      rulesData?.autoPromote === undefined;
+    const allowed = onlyRotation ? (["OPEN", "LOCKED", "DRAWN", "LIVE"] as const) : (["OPEN", "LOCKED", "DRAWN"] as const);
     if (!(allowed as readonly string[]).includes(room.status)) {
       throw makeError("Não é possível alterar as regras após o início das partidas.", 400, "ROOM_STARTED");
     }
@@ -378,6 +387,8 @@ export async function updateRoom(
         ...(rulesData?.winnerRule !== undefined && { winnerRule: rulesData.winnerRule }),
         ...(rulesData?.maxStarsPerTeam !== undefined && { maxStarsPerTeam: rulesData.maxStarsPerTeam }),
         ...(rulesData?.autoPromote !== undefined && { autoPromote: rulesData.autoPromote }),
+        ...(rulesData?.rotationMode !== undefined && { rotationMode: rulesData.rotationMode }),
+        ...(rulesData?.rotationSwapCount !== undefined && { rotationSwapCount: rulesData.rotationSwapCount }),
       },
     });
 

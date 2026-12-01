@@ -11,6 +11,7 @@ import {
   handleEndMatch,
   handleAddGoal,
   handleUndoLastGoal,
+  handleSwapTeamPlayers,
 } from "./matches.controller.js";
 
 // Router for /rooms/:id/matches — mounted at /rooms in app.ts
@@ -18,6 +19,7 @@ const roomMatchesRouter: IRouter = Router();
 
 roomMatchesRouter.post("/:id/matches", requireAuth, requireOrganizerRole, handleStartMatch);
 roomMatchesRouter.get("/:id/matches", requireAuth, handleGetMatchesForRoom);
+roomMatchesRouter.post("/:id/team-swaps", requireAuth, requireOrganizerRole, handleSwapTeamPlayers);
 
 // Router for /matches/:matchId — mounted at /matches in app.ts
 const matchesRouter: IRouter = Router();

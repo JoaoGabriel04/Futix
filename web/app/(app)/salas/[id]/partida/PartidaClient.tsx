@@ -15,6 +15,7 @@ import { useWeights } from "../../../../../hooks/useWeights";
 import { getSocket } from "../../../../../lib/socket";
 import { pauseMatch, resumeMatch, restartMatch, endMatch, undoLastGoal, startMatch, finishRoom } from "../../../../../lib/matchApi";
 import { ConfirmSheet } from "../../../../../components/ui/ConfirmSheet";
+import { RedistributeSheet } from "../../../../../components/domain/RedistributeSheet";
 import { apiFetch } from "../../../../../lib/api";
 import { keys } from "../../../../../lib/keys";
 import { Badge } from "../../../../../components/ui/Badge";
@@ -120,6 +121,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
   const [loadingPause, setLoadingPause] = useState(false);
   const [loadingEnd, setLoadingEnd] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [showRedistribute, setShowRedistribute] = useState(false);
   const [loadingRestart, setLoadingRestart] = useState(false);
   const [loadingStart, setLoadingStart] = useState(false);
   const [loadingFinish, setLoadingFinish] = useState(false);
@@ -267,6 +269,10 @@ export function PartidaClient({ id }: PartidaClientProps) {
       mutateSession();
     }
 
+    function handleTeamsUpdated() {
+      mutateSession();
+    }
+
     function handleRestarted(data: MatchEventPayload) {
       offsetRef.current = new Date(data.serverNow).getTime() - Date.now();
       prevScoreRef.current = { scoreA: 0, scoreB: 0 };
@@ -299,6 +305,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
     socket.on("match:paused", handlePaused);
     socket.on("match:resumed", handleResumed);
     socket.on("match:restarted", handleRestarted);
+    socket.on("teams:updated", handleTeamsUpdated);
     socket.on("match:ended", handleMatchEnded);
     socket.on("room:finished", handleRoomFinished);
 
@@ -310,6 +317,7 @@ export function PartidaClient({ id }: PartidaClientProps) {
       socket.off("match:paused", handlePaused);
       socket.off("match:resumed", handleResumed);
       socket.off("match:restarted", handleRestarted);
+      socket.off("teams:updated", handleTeamsUpdated);
       socket.off("match:ended", handleMatchEnded);
       socket.off("room:finished", handleRoomFinished);
       socket.emit("room:leave", id);
@@ -665,6 +673,15 @@ export function PartidaClient({ id }: PartidaClientProps) {
             {isOrgOrCoOrg && (
               <div className="hidden lg:flex flex-col gap-[var(--space-sm)]">
                 <Button
+                  variant={room?.rotationMode === "MANUAL" ? "Secondary" : "Ghost"}
+                  size="Large"
+                  className="w-full"
+                  onClick={() => setShowRedistribute(true)}
+                >
+                  <ArrowLeftRight size={18} />
+                  Redistribuir times
+                </Button>
+                <Button
                   variant="Primary"
                   size="Large"
                   className="w-full"
@@ -694,6 +711,15 @@ export function PartidaClient({ id }: PartidaClientProps) {
             style={{ paddingBottom: "max(var(--space-2xl), env(safe-area-inset-bottom))" }}
           >
             <Button
+              variant={room?.rotationMode === "MANUAL" ? "Secondary" : "Ghost"}
+              size="Large"
+              className="w-full"
+              onClick={() => setShowRedistribute(true)}
+            >
+              <ArrowLeftRight size={18} />
+              Redistribuir times
+            </Button>
+            <Button
               variant="Primary"
               size="Large"
               className="w-full"
@@ -703,6 +729,18 @@ export function PartidaClient({ id }: PartidaClientProps) {
               {loadingStart ? "Iniciando..." : `Iniciar partida ${nextMatchNumber}`}
             </Button>
           </div>
+        )}
+        {isOrgOrCoOrg && (
+          <RedistributeSheet
+            open={showRedistribute}
+            onClose={() => setShowRedistribute(false)}
+            roomId={id}
+            teams={session.teams}
+            nameOf={resolveMemberName}
+            levelOf={(p) => weights.find((w) => w.playerId === p)?.level}
+            maxStarsPerTeam={room?.maxStarsPerTeam ?? 3}
+            onApplied={() => void mutateSession()}
+          />
         )}
       </div>
     );

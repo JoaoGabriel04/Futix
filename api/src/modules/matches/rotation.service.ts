@@ -22,6 +22,11 @@ export interface ComputeRotationParams {
   weights: WeightMap; // userId → level (missing = GOOD)
   /** Players per team. When omitted it is the size of the biggest team. */
   teamSize?: number;
+  /**
+   * What happens to the players when every team is complete (set by the organizer). AUTO swaps `count`
+   * (1 or 2) players; MANUAL and NONE swap nobody here. Incomplete teams ignore this. Default: AUTO / 2.
+   */
+  redistribution?: { mode: "AUTO" | "MANUAL" | "NONE"; count: number };
 }
 
 export interface SwapRecord {
@@ -49,86 +54,54 @@ type MutableTeam = {
 };
 
 /**
- * R35 — swap 2 players from outTeam with 2 closest-level players from partnerTeam.
- * Mutates outTeam.playerIds and partnerTeam.playerIds in-place.
- * Returns the SwapRecord.
+ * R35 — swap `count` players (1 or 2) of outTeam with the closest-level players of partnerTeam.
+ * Mutates outTeam.playerIds and partnerTeam.playerIds in-place. Returns the SwapRecord (null when a
+ * team has nobody to swap).
  */
 function r35Swap(
   outTeam: MutableTeam,
   partnerTeam: MutableTeam,
   weights: WeightMap,
   maxStarsPerTeam: number,
-): SwapRecord {
+  count = 2,
+): SwapRecord | null {
+  const n = Math.min(count, outTeam.playerIds.length, partnerTeam.playerIds.length);
+  if (n <= 0) return null;
   const MAX_ATTEMPTS = 20;
+  const stars = (ids: string[]) => ids.filter((p) => (weights[p] ?? "GOOD") === "STAR").length;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    // Pick 2 random distinct indices from outTeam.playerIds
-    const outIds = outTeam.playerIds.slice();
-    const idx1 = randomInt(outIds.length);
-    let idx2 = randomInt(outIds.length - 1);
-    if (idx2 >= idx1) idx2++;
+    const outPool = outTeam.playerIds.slice();
+    const outChosen: string[] = [];
+    for (let i = 0; i < n; i++) outChosen.push(outPool.splice(randomInt(outPool.length), 1)[0]!);
 
-    const outPlayer1 = outIds[idx1]!;
-    const outPlayer2 = outIds[idx2]!;
-
-    // Find closest-level partner for outPlayer1 (must be distinct from partner for outPlayer2)
-    const partnerIds = partnerTeam.playerIds.slice();
-
-    const level1: "REGULAR" | "GOOD" | "STAR" = weights[outPlayer1] ?? "GOOD";
-    const level2: "REGULAR" | "GOOD" | "STAR" = weights[outPlayer2] ?? "GOOD";
-
-    // Candidates for player1 → pick closest
-    const partner1 = pickClosestPartner(level1, partnerIds, weights);
-    if (partner1 === null) continue; // no partners available
-
-    // Candidates for player2 → pick closest excluding partner1
-    const partnerIdsExcluding1 = partnerIds.filter((p) => p !== partner1);
-    if (partnerIdsExcluding1.length === 0) continue;
-    const partner2 = pickClosestPartner(level2, partnerIdsExcluding1, weights);
-    if (partner2 === null) continue;
-
-    // Validate maxStarsPerTeam constraint
-    const isRelaxed = attempt === MAX_ATTEMPTS - 1;
-    if (!isRelaxed) {
-      const newOutTeamIds = outIds.filter((p) => p !== outPlayer1 && p !== outPlayer2).concat([partner1, partner2]);
-      const newPartnerIds = partnerIds.filter((p) => p !== partner1 && p !== partner2).concat([outPlayer1, outPlayer2]);
-
-      const outStars = newOutTeamIds.filter((p) => (weights[p] ?? "GOOD") === "STAR").length;
-      const partnerStars = newPartnerIds.filter((p) => (weights[p] ?? "GOOD") === "STAR").length;
-
-      if (outStars > maxStarsPerTeam || partnerStars > maxStarsPerTeam) {
-        continue; // retry
-      }
+    // closest-level partner for each outgoing player, never the same partner twice
+    let partnerPool = partnerTeam.playerIds.slice();
+    const inChosen: string[] = [];
+    for (const o of outChosen) {
+      const p = pickClosestPartner(weights[o] ?? "GOOD", partnerPool, weights);
+      if (p === null) break;
+      inChosen.push(p);
+      partnerPool = partnerPool.filter((x) => x !== p);
     }
+    if (inChosen.length < n) continue;
 
-    // Apply swap
-    outTeam.playerIds = outTeam.playerIds.filter((p) => p !== outPlayer1 && p !== outPlayer2).concat([partner1, partner2]);
-    partnerTeam.playerIds = partnerTeam.playerIds.filter((p) => p !== partner1 && p !== partner2).concat([outPlayer1, outPlayer2]);
+    const isRelaxed = attempt === MAX_ATTEMPTS - 1;
+    const newOut = outTeam.playerIds.filter((p) => !outChosen.includes(p)).concat(inChosen);
+    const newPartner = partnerTeam.playerIds.filter((p) => !inChosen.includes(p)).concat(outChosen);
+    if (!isRelaxed && (stars(newOut) > maxStarsPerTeam || stars(newPartner) > maxStarsPerTeam)) continue;
 
-    return {
-      teamId: outTeam.id,
-      withTeamId: partnerTeam.id,
-      outPlayerIds: [outPlayer1, outPlayer2],
-      inPlayerIds: [partner1, partner2],
-    };
+    outTeam.playerIds = newOut;
+    partnerTeam.playerIds = newPartner;
+    return { teamId: outTeam.id, withTeamId: partnerTeam.id, outPlayerIds: outChosen, inPlayerIds: inChosen };
   }
 
-  // Should not reach here normally, but TypeScript requires a return
-  // Last attempt: accept any swap without constraint check
-  const outPlayer1 = outTeam.playerIds[0]!;
-  const outPlayer2 = outTeam.playerIds[1]!;
-  const partner1 = partnerTeam.playerIds[0]!;
-  const partner2 = partnerTeam.playerIds[1]!;
-
-  outTeam.playerIds = outTeam.playerIds.filter((p) => p !== outPlayer1 && p !== outPlayer2).concat([partner1, partner2]);
-  partnerTeam.playerIds = partnerTeam.playerIds.filter((p) => p !== partner1 && p !== partner2).concat([outPlayer1, outPlayer2]);
-
-  return {
-    teamId: outTeam.id,
-    withTeamId: partnerTeam.id,
-    outPlayerIds: [outPlayer1, outPlayer2],
-    inPlayerIds: [partner1, partner2],
-  };
+  // fallback: accept any swap without the stars constraint
+  const outChosen = outTeam.playerIds.slice(0, n);
+  const inChosen = partnerTeam.playerIds.slice(0, n);
+  outTeam.playerIds = outTeam.playerIds.filter((p) => !outChosen.includes(p)).concat(inChosen);
+  partnerTeam.playerIds = partnerTeam.playerIds.filter((p) => !inChosen.includes(p)).concat(outChosen);
+  return { teamId: outTeam.id, withTeamId: partnerTeam.id, outPlayerIds: outChosen, inPlayerIds: inChosen };
 }
 
 /**
@@ -188,6 +161,12 @@ function pickClosestPartner(
 
 export function computeRotation(params: ComputeRotationParams): RotationResult {
   const { winnerTeamId, winnerRule, maxStarsPerTeam, teams, weights } = params;
+  const redistribution = params.redistribution ?? { mode: "AUTO" as const, count: 2 };
+  const redistribute = (out: MutableTeam, partner: MutableTeam): SwapRecord[] => {
+    if (redistribution.mode !== "AUTO") return [];
+    const swap = r35Swap(out, partner, weights, maxStarsPerTeam, redistribution.count);
+    return swap ? [swap] : [];
+  };
 
   // Deep-clone teams so the function is pure (no input mutation)
   const mutableTeams: MutableTeam[] = teams.map((t) => ({
@@ -321,7 +300,7 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
     const q1 = queueTeams[0]!;     // first in queue (enters court)
 
     // R35: loser swaps with Q_n
-    const swap = r35Swap(loser, qn, weights, maxStarsPerTeam);
+    const swaps = redistribute(loser, qn);
 
     // Q_1 enters court. Loser goes to end of queue.
     // Q_1 leaves queue; Q_2..Q_n shift up; loser appended.
@@ -337,7 +316,7 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
 
     return {
       kind: "WIN",
-      swaps: [swap],
+      swaps,
       courtAfter: [winner.id, q1.id],
       queueAfter,
       consecutiveWinsAfter,
@@ -359,7 +338,7 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
     const leaving = courtTeams[leavingIdx]!;
     const staying = courtTeams[1 - leavingIdx]!;
 
-    const swap = r35Swap(leaving, q1, weights, maxStarsPerTeam);
+    const swaps = redistribute(leaving, q1);
 
     const consecutiveWinsAfter: Record<string, number> = {};
     for (const t of mutableTeams) {
@@ -368,7 +347,7 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
 
     return {
       kind,
-      swaps: [swap],
+      swaps,
       courtAfter: [staying.id, q1.id],
       queueAfter: [leaving.id],
       consecutiveWinsAfter,
@@ -386,8 +365,8 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
     ? [courtTeams[0]!, courtTeams[1]!]
     : [courtTeams[1]!, courtTeams[0]!];
 
-  const swapA = r35Swap(exitA, qnMinus1, weights, maxStarsPerTeam);
-  const swapB = r35Swap(exitB, qn, weights, maxStarsPerTeam);
+  const swapsA = redistribute(exitA, qnMinus1);
+  const swapsB = redistribute(exitB, qn);
 
   // Q_1 and Q_2 enter court
   const q1 = queueTeams[0]!;
@@ -412,7 +391,7 @@ export function computeRotation(params: ComputeRotationParams): RotationResult {
 
   return {
     kind,
-    swaps: [swapA, swapB],
+    swaps: [...swapsA, ...swapsB],
     courtAfter: [q1.id, q2.id],
     queueAfter,
     consecutiveWinsAfter,

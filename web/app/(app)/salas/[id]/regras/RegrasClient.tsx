@@ -20,6 +20,8 @@ export function RegrasClient({ id }: RegrasClientProps) {
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [winnerRule, setWinnerRule] = useState<string | null>(null);
   const [maxStarsPerTeam, setMaxStarsPerTeam] = useState<number | null>(null);
+  const [rotationMode, setRotationMode] = useState<string | null>(null);
+  const [rotationSwapCount, setRotationSwapCount] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -53,6 +55,17 @@ export function RegrasClient({ id }: RegrasClientProps) {
   const currentWinnerRule = winnerRule ?? room.winnerRule ?? "MAX_2_WINS";
   const currentMaxStarsPerTeam = maxStarsPerTeam ?? room.maxStarsPerTeam ?? 3;
 
+  const currentRotationMode = rotationMode ?? room.rotationMode ?? "AUTO";
+  const currentSwapCount = rotationSwapCount ?? String(room.rotationSwapCount ?? 2);
+  // Once the matches start only the redistribution can still change.
+  const started = room.status === "LIVE";
+  const rotationCaption =
+    currentRotationMode === "AUTO"
+      ? `O sistema troca ${currentSwapCount === "1" ? "1 jogador" : "2 jogadores"} do time que sai com a última barreira da fila, por peso equivalente.`
+      : currentRotationMode === "MANUAL"
+        ? "Ao fim de cada partida você escolhe quem muda de time, na tela de resultado, antes de iniciar a próxima."
+        : "Ninguém muda de time. Só a fila anda: quem perde sai e o próximo entra.";
+
   const winnerRuleCaption =
     currentWinnerRule === "ALWAYS"
       ? "O vencedor continua em quadra indefinidamente."
@@ -65,9 +78,15 @@ export function RegrasClient({ id }: RegrasClientProps) {
       await apiFetch(`/rooms/${id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          matchMinutes: currentMatchMinutes,
-          winnerRule: currentWinnerRule,
-          maxStarsPerTeam: currentMaxStarsPerTeam,
+          ...(started
+            ? {}
+            : {
+                matchMinutes: currentMatchMinutes,
+                winnerRule: currentWinnerRule,
+                maxStarsPerTeam: currentMaxStarsPerTeam,
+              }),
+          rotationMode: currentRotationMode,
+          rotationSwapCount: Number(currentSwapCount),
         }),
       });
       await mutate();
@@ -98,6 +117,13 @@ export function RegrasClient({ id }: RegrasClientProps) {
           </div>
         </div>
 
+        {started && (
+          <p role="status" className="text-caption-regular text-text-secondary">
+            A sala está ao vivo: só a troca de jogadores pode ser alterada agora.
+          </p>
+        )}
+
+        <div className={started ? "pointer-events-none flex flex-col gap-[var(--space-lg)] opacity-50" : "flex flex-col gap-[var(--space-lg)]"} aria-disabled={started}>
         {/* Duration section */}
         <p className="text-overline text-text-muted">DURAÇÃO</p>
         <StepperRow
@@ -137,6 +163,40 @@ export function RegrasClient({ id }: RegrasClientProps) {
           <Info size={18} className="text-text-secondary shrink-0" />
           <p className="text-caption-regular text-text-secondary flex-1">
             A partida sempre termina com 2 gols. Empate só acontece se o tempo acabar com placar igual.
+          </p>
+        </div>
+
+        </div>
+
+        {/* Redistribution section */}
+        <p className="text-overline text-text-muted">TROCA DE JOGADORES</p>
+        <div className="bg-bg-surface border border-border-default rounded-lg p-[var(--space-lg)] flex flex-col gap-[var(--space-md)]">
+          <p className="text-body-strong text-text-primary">Ao fim de cada partida</p>
+          <SegmentedControl
+            options={[
+              { value: "AUTO", label: "Automática" },
+              { value: "MANUAL", label: "Manual" },
+              { value: "NONE", label: "Nenhuma" },
+            ]}
+            value={currentRotationMode}
+            onChange={setRotationMode}
+          />
+          {currentRotationMode === "AUTO" && (
+            <>
+              <p className="text-caption-regular text-text-muted">Jogadores trocados por time</p>
+              <SegmentedControl
+                options={[
+                  { value: "1", label: "1 jogador" },
+                  { value: "2", label: "2 jogadores" },
+                ]}
+                value={currentSwapCount}
+                onChange={setRotationSwapCount}
+              />
+            </>
+          )}
+          <p className="text-caption-regular text-text-secondary">{rotationCaption}</p>
+          <p className="text-caption-regular text-text-muted">
+            Se algum time estiver incompleto, o sistema completa sozinho e esta escolha não vale naquela rodada.
           </p>
         </div>
 

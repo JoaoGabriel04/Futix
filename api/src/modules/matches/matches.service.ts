@@ -249,7 +249,7 @@ async function saveRotation(
   // Load room settings
   const room = await client.room.findUnique({
     where: { id: roomId },
-    select: { winnerRule: true, maxStarsPerTeam: true, ownerId: true, teamSize: true },
+    select: { winnerRule: true, maxStarsPerTeam: true, ownerId: true, teamSize: true, rotationMode: true, rotationSwapCount: true },
   });
   if (!room) return null;
 
@@ -299,6 +299,7 @@ async function saveRotation(
     teams,
     weights,
     teamSize: room.teamSize,
+    redistribution: { mode: room.rotationMode ?? "AUTO", count: room.rotationSwapCount ?? 2 },
   });
 
   await client.rotation.create({

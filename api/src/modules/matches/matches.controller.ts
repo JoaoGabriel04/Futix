@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import { createGoalSchema } from "@fut/shared";
+import { createGoalSchema, swapTeamPlayersSchema } from "@fut/shared";
+import { swapTeamPlayers } from "./redistribute.service.js";
 import {
   startMatch,
   pauseMatch,
@@ -175,6 +176,29 @@ export async function handleUndoLastGoal(
   try {
     const result = await undoLastGoal(req.userId, matchId);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function handleSwapTeamPlayers(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const roomId = req.params["id"];
+  if (!roomId) {
+    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "ID da sala ausente." } });
+    return;
+  }
+  const parsed = swapTeamPlayersSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Dados inválidos.", details: parsed.error.flatten() } });
+    return;
+  }
+  try {
+    await swapTeamPlayers(req.userId, roomId, parsed.data.swaps);
+    res.status(200).json({ ok: true });
   } catch (err) {
     next(err);
   }

@@ -76,6 +76,12 @@ enum WeightLevel {
   STAR
 }
 
+enum RotationMode {
+  AUTO
+  MANUAL
+  NONE
+}
+
 enum WinnerRule {
   ALWAYS
   MAX_2_WINS
@@ -148,6 +154,8 @@ model Room {
   winnerRule      WinnerRule       @default(MAX_2_WINS)
   maxStarsPerTeam Int              @default(3)
   autoPromote     Boolean          @default(true)
+  rotationMode    RotationMode     @default(AUTO)
+  rotationSwapCount Int            @default(2)
   startedAt       DateTime?
   finishedAt      DateTime?
   communityId     String?
