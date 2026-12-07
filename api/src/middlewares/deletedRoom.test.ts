@@ -23,7 +23,17 @@ describe("hideDeletedRoom", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it.each([{ deletedAt: null }, null])("lets the request through otherwise (%j)", async (room) => {
+  it.each([
+    { deletedAt: null, removedByAdminAt: new Date(), community: null },
+    { deletedAt: null, removedByAdminAt: null, community: { removedByAdminAt: new Date() } },
+  ])("answers 404 for what an admin removed (%j)", async (room) => {
+    prismaMock.room.findUnique.mockResolvedValue(room);
+    const { res, next } = await run();
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([{ deletedAt: null, removedByAdminAt: null, community: { removedByAdminAt: null } }, null])("lets the request through otherwise (%j)", async (room) => {
     prismaMock.room.findUnique.mockResolvedValue(room);
     const { next } = await run();
     expect(next).toHaveBeenCalledWith();

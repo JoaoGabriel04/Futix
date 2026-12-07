@@ -5,8 +5,12 @@ import type { Prisma } from "@prisma/client";
  * change, so there is never a change without its record (or a record without its change).
  * New actions (suspend a user, cancel a room...) add a value to AdminAction and call this.
  */
-export type AdminAction = "VERIFY_COMMUNITY" | "UNVERIFY_COMMUNITY";
-export type AdminTargetType = "COMMUNITY" | "USER" | "ROOM";
+export type AdminAction =
+  | "VERIFY_COMMUNITY" | "UNVERIFY_COMMUNITY"
+  | "REMOVE_COMMUNITY" | "RESTORE_COMMUNITY"
+  | "REMOVE_ROOM" | "RESTORE_ROOM"
+  | "REMOVE_MATCH" | "RESTORE_MATCH";
+export type AdminTargetType = "COMMUNITY" | "USER" | "ROOM" | "MATCH";
 
 export async function recordAudit(
   tx: Prisma.TransactionClient,

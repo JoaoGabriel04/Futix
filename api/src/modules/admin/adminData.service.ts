@@ -23,17 +23,21 @@ const DAY = 86_400_000;
 
 export async function getOverview() {
   const now = Date.now();
+  // Totals leave out what an admin removed (a removed room or community takes its matches with it)
+  const liveCommunity = { removedByAdminAt: null };
+  const liveRoom: Prisma.RoomWhereInput = { removedByAdminAt: null, OR: [{ communityId: null }, { community: liveCommunity }] };
+  const liveMatch: Prisma.MatchWhereInput = { removedByAdminAt: null, room: liveRoom };
   const [users, last7d, last30d, communities, verified, archived, privateCount, byStatus, matches, goals] = await Promise.all([
     prisma.user.count(),
     prisma.user.count({ where: { createdAt: { gte: new Date(now - 7 * DAY) } } }),
     prisma.user.count({ where: { createdAt: { gte: new Date(now - 30 * DAY) } } }),
-    prisma.community.count(),
-    prisma.community.count({ where: { verified: true } }),
-    prisma.community.count({ where: { archivedAt: { not: null } } }),
-    prisma.community.count({ where: { visibility: "PRIVATE" } }),
-    prisma.room.groupBy({ by: ["status"], _count: { _all: true } }),
-    prisma.match.count(),
-    prisma.matchEvent.count({ where: { undoneAt: null } }),
+    prisma.community.count({ where: liveCommunity }),
+    prisma.community.count({ where: { ...liveCommunity, verified: true } }),
+    prisma.community.count({ where: { ...liveCommunity, archivedAt: { not: null } } }),
+    prisma.community.count({ where: { ...liveCommunity, visibility: "PRIVATE" } }),
+    prisma.room.groupBy({ by: ["status"], where: liveRoom, _count: { _all: true } }),
+    prisma.match.count({ where: liveMatch }),
+    prisma.matchEvent.count({ where: { undoneAt: null, match: liveMatch } }),
   ]);
 
   const status: Record<string, number> = {};
@@ -158,9 +162,9 @@ export async function listAdminRooms(p: PageParams & { q?: string; status?: stri
       skip: skipOf(p),
       take: p.pageSize,
       select: {
-        id: true, title: true, location: true, startsAt: true, status: true, lineSlots: true, goalkeeperSlots: true, createdAt: true,
+        id: true, title: true, location: true, startsAt: true, status: true, lineSlots: true, goalkeeperSlots: true, createdAt: true, removedByAdminAt: true,
         owner: { select: { name: true } },
-        community: { select: { name: true, slug: true } },
+        community: { select: { name: true, slug: true, removedByAdminAt: true } },
         _count: { select: { members: { where: { status: "CONFIRMED" } }, matches: true } },
       },
     }),
@@ -182,6 +186,8 @@ export async function listAdminRooms(p: PageParams & { q?: string; status?: stri
       confirmed: r._count.members,
       slots: r.lineSlots + r.goalkeeperSlots,
       matches: r._count.matches,
+      removed: Boolean(r.removedByAdminAt),
+      communityRemoved: Boolean(r.community?.removedByAdminAt),
     })),
   };
 }
@@ -191,7 +197,7 @@ export async function getAdminRoom(id: string) {
     where: { id },
     select: {
       id: true, title: true, location: true, startsAt: true, status: true, lineSlots: true, goalkeeperSlots: true, teamSize: true,
-      requireApproval: true, communityEntry: true, createdAt: true,
+      requireApproval: true, communityEntry: true, createdAt: true, removedByAdminAt: true,
       owner: { select: { id: true, name: true } },
       community: { select: { id: true, name: true, slug: true, verified: true } },
       members: {
@@ -200,7 +206,7 @@ export async function getAdminRoom(id: string) {
       },
       matches: {
         orderBy: { number: "asc" },
-        select: { id: true, number: true, scoreA: true, scoreB: true, status: true, elapsedSeconds: true, endReason: true },
+        select: { id: true, number: true, scoreA: true, scoreB: true, status: true, elapsedSeconds: true, endReason: true, removedByAdminAt: true },
       },
     },
   });
@@ -222,7 +228,8 @@ export async function getAdminRoom(id: string) {
     members: r.members.map((m) => ({
       userId: m.user.id, name: m.user.nickname ?? m.user.name, role: m.role, playRole: m.playRole, status: m.status,
     })),
-    matches: r.matches,
+    matches: r.matches.map(({ removedByAdminAt, ...m }) => ({ ...m, removed: Boolean(removedByAdminAt) })),
+    removed: Boolean(r.removedByAdminAt),
   };
 }
 
@@ -238,8 +245,8 @@ export async function listAdminMatches(p: PageParams & { status?: string }): Pro
       skip: skipOf(p),
       take: p.pageSize,
       select: {
-        id: true, roomId: true, number: true, scoreA: true, scoreB: true, status: true, startedAt: true, elapsedSeconds: true, endReason: true,
-        room: { select: { title: true, community: { select: { name: true } } } },
+        id: true, roomId: true, number: true, scoreA: true, scoreB: true, status: true, startedAt: true, elapsedSeconds: true, endReason: true, removedByAdminAt: true,
+        room: { select: { title: true, removedByAdminAt: true, community: { select: { name: true, removedByAdminAt: true } } } },
       },
     }),
     prisma.match.count({ where }),
@@ -260,6 +267,9 @@ export async function listAdminMatches(p: PageParams & { status?: string }): Pro
       startedAt: m.startedAt,
       elapsedSeconds: m.elapsedSeconds,
       endReason: m.endReason,
+      removed: Boolean(m.removedByAdminAt),
+      roomRemoved: Boolean(m.room.removedByAdminAt),
+      communityRemoved: Boolean(m.room.community?.removedByAdminAt),
     })),
   };
 }

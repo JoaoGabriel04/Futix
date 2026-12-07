@@ -136,6 +136,8 @@ model User {
 }
 
 model Room {
+  /// Hidden by an admin (reversible). Nothing is deleted.
+  removedByAdminAt DateTime?
   id              String           @id @default(cuid())
   title           String
   location        String
@@ -234,6 +236,8 @@ model PlayerWeight {
 }
 
 model Match {
+  /// Hidden by an admin (reversible). Nothing is deleted.
+  removedByAdminAt DateTime?
   id             String          @id @default(cuid())
   roomId         String
   number         Int
@@ -339,6 +343,8 @@ model AuthIdentity {
 }
 
 model Community {
+  /// Hidden by an admin (reversible). Nothing is deleted.
+  removedByAdminAt DateTime?
   id          String              @id @default(cuid())
   name        String
   slug        String              @unique

@@ -27,7 +27,7 @@ export async function listAdminCommunities(
       skip: skipOf(p),
       take: p.pageSize,
       select: {
-        id: true, name: true, slug: true, visibility: true, verified: true, archivedAt: true, createdAt: true,
+        id: true, name: true, slug: true, visibility: true, verified: true, archivedAt: true, createdAt: true, removedByAdminAt: true,
         _count: { select: { members: { where: { status: "ACTIVE" } }, rooms: true } },
         members: { where: { role: "PRESIDENT", status: "ACTIVE" }, take: 1, select: { user: { select: { name: true } } } },
       },
@@ -45,6 +45,7 @@ export async function listAdminCommunities(
       visibility: c.visibility,
       verified: c.verified,
       archived: c.archivedAt !== null,
+      removed: Boolean(c.removedByAdminAt),
       createdAt: c.createdAt,
       memberCount: c._count.members,
       roomCount: c._count.rooms,
@@ -57,7 +58,7 @@ export async function getAdminCommunity(id: string) {
   const c = await prisma.community.findUnique({
     where: { id },
     select: {
-      id: true, name: true, slug: true, description: true, visibility: true, verified: true, verifiedAt: true, archivedAt: true, createdAt: true,
+      id: true, name: true, slug: true, description: true, visibility: true, verified: true, verifiedAt: true, archivedAt: true, createdAt: true, removedByAdminAt: true,
       members: {
         where: { status: { in: ["ACTIVE", "PENDING"] } },
         orderBy: [{ role: "asc" }, { requestedAt: "asc" }],
@@ -66,7 +67,7 @@ export async function getAdminCommunity(id: string) {
       rooms: {
         orderBy: { startsAt: "desc" },
         take: 20,
-        select: { id: true, title: true, startsAt: true, status: true },
+        select: { id: true, title: true, startsAt: true, status: true, removedByAdminAt: true },
       },
     },
   });
@@ -80,9 +81,10 @@ export async function getAdminCommunity(id: string) {
     verified: c.verified,
     verifiedAt: c.verifiedAt,
     archived: c.archivedAt !== null,
+    removed: Boolean(c.removedByAdminAt),
     createdAt: c.createdAt,
     members: c.members.map((m) => ({ userId: m.user.id, name: m.user.nickname ?? m.user.name, role: m.role, status: m.status })),
-    rooms: c.rooms,
+    rooms: c.rooms.map(({ removedByAdminAt, ...r }) => ({ ...r, removed: Boolean(removedByAdminAt) })),
   };
 }
 

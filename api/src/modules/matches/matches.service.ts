@@ -917,7 +917,7 @@ export async function getMatchesForRoom(userId: string, roomId: string): Promise
   if (!member) throw makeError("Sala não encontrada.", 404, "NOT_FOUND");
 
   const matches = await prisma.match.findMany({
-    where: { roomId },
+    where: { roomId, removedByAdminAt: null },
     orderBy: { number: "asc" },
     select: {
       id: true, roomId: true, number: true, teamAId: true, teamBId: true,

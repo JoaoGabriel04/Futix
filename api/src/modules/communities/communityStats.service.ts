@@ -25,7 +25,7 @@ export async function getCommunityStats(slug: string, userId: string): Promise<C
   }
 
   const rooms = await prisma.room.findMany({
-    where: { communityId: community.id, status: "FINISHED" },
+    where: { communityId: community.id, status: "FINISHED", removedByAdminAt: null },
     select: { id: true, title: true, startsAt: true, deletedAt: true },
     orderBy: { startsAt: "desc" },
   });
@@ -36,7 +36,7 @@ export async function getCommunityStats(slug: string, userId: string): Promise<C
 
   const [matches, noShowRows] = await Promise.all([
     prisma.match.findMany({
-      where: { roomId: { in: roomIds }, status: "FINISHED" },
+      where: { roomId: { in: roomIds }, status: "FINISHED", removedByAdminAt: null },
       select: {
         roomId: true,
         teamAId: true,

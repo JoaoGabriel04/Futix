@@ -102,7 +102,7 @@ export async function createRoom(userId: string, data: CreateRoomInput, rules?: 
   let communityFields: { communityId: string; communityEntry: "MEMBERS_ONLY" | "APPROVAL" } | null = null;
   if (data.communityId) {
     const community = await prisma.community.findUnique({ where: { id: data.communityId } });
-    if (!community) throw makeError("Comunidade não encontrada.", 404, "COMMUNITY_NOT_FOUND");
+    if (!community || community.removedByAdminAt) throw makeError("Comunidade não encontrada.", 404, "COMMUNITY_NOT_FOUND");
     assertNotArchived(community);
     await requireStaff(community.id, userId);
     communityFields = { communityId: community.id, communityEntry: data.communityEntry ?? "APPROVAL" };
@@ -137,6 +137,8 @@ export async function listRooms(userId: string): Promise<RoomWithCounts[]> {
   const rooms = await prisma.room.findMany({
     where: {
       deletedAt: null,
+      removedByAdminAt: null,
+      AND: [{ OR: [{ communityId: null }, { community: { removedByAdminAt: null } }] }],
       OR: [
         { ownerId: userId },
         {
@@ -801,7 +803,7 @@ export async function getRoomSummary(userId: string, roomId: string): Promise<Su
 
   // Load all matches for the room ordered by number
   const matches = await prisma.match.findMany({
-    where: { roomId },
+    where: { roomId, removedByAdminAt: null },
     orderBy: { number: "asc" },
     select: {
       id: true,

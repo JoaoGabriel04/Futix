@@ -8,6 +8,7 @@ import { beginTotpSetup, enableTotp, getTwoFactorState } from "./adminSecurity.j
 import { prisma } from "../../lib/prisma.js";
 import { getAdminCommunity, listAdminCommunities, listAuditLog, setCommunityVerified } from "./admin.service.js";
 import { getAdminRoom, getAdminUser, getOverview, listAdminMatches, listAdminRooms, listAdminUsers } from "./adminData.service.js";
+import { setCommunityRemoved, setMatchRemoved, setRoomRemoved } from "./removal.service.js";
 import { parsePage, textParam } from "./pagination.js";
 
 function handle(fn: (req: Request, res: Response) => Promise<void>): RequestHandler {
@@ -96,6 +97,19 @@ router.delete("/admin/communities/:id/verify", ...write, handle(async (req, res)
   await setCommunityVerified(req.userId, idOf(req), false);
   res.status(204).end();
 }));
+
+// Reversible moderation: DELETE hides the item, POST .../restore brings it back
+const removals = { communities: setCommunityRemoved, rooms: setRoomRemoved, matches: setMatchRemoved };
+for (const [resource, setRemoved] of Object.entries(removals)) {
+  router.delete(`/admin/${resource}/:id`, ...write, handle(async (req, res) => {
+    await setRemoved(req.userId, idOf(req), true);
+    res.status(204).end();
+  }));
+  router.post(`/admin/${resource}/:id/restore`, ...write, handle(async (req, res) => {
+    await setRemoved(req.userId, idOf(req), false);
+    res.status(204).end();
+  }));
+}
 
 router.get("/admin/audit", ...read, handle(async (req, res) => { res.json(await listAuditLog(parsePage(q(req)))); }));
 

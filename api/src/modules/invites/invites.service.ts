@@ -95,12 +95,14 @@ export async function getInvitePreview(token: string): Promise<InvitePreview> {
           lineSlots: true,
           goalkeeperSlots: true,
           status: true,
+          removedByAdminAt: true,
+          community: { select: { removedByAdminAt: true } },
         },
       },
     },
   });
 
-  if (!invite) {
+  if (!invite || invite.room.removedByAdminAt || invite.room.community?.removedByAdminAt) {
     throw makeError("Convite não encontrado.", 404, "INVITE_NOT_FOUND");
   }
 
@@ -177,9 +179,9 @@ export async function useInvite(
 
       const room = await tx.room.findUnique({
         where: { id: invite.roomId },
-        select: { requireApproval: true, status: true },
+        select: { requireApproval: true, status: true, removedByAdminAt: true, community: { select: { removedByAdminAt: true } } },
       });
-      if (!room) {
+      if (!room || room.removedByAdminAt || room.community?.removedByAdminAt) {
         throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
       }
       const started = room.status === "DRAWN" || room.status === "LIVE";

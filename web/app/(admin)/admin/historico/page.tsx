@@ -8,8 +8,14 @@ import { useAdminList, type AuditEntry } from "../../../../hooks/useAdmin";
 const ACTION_LABEL: Record<string, string> = {
   VERIFY_COMMUNITY: "Verificou comunidade",
   UNVERIFY_COMMUNITY: "Tirou o selo da comunidade",
+  REMOVE_COMMUNITY: "Excluiu comunidade",
+  RESTORE_COMMUNITY: "Restaurou comunidade",
+  REMOVE_ROOM: "Excluiu sala",
+  RESTORE_ROOM: "Restaurou sala",
+  REMOVE_MATCH: "Excluiu partida",
+  RESTORE_MATCH: "Restaurou partida",
 };
-const TARGET_LABEL: Record<string, string> = { COMMUNITY: "Comunidade", USER: "Jogador", ROOM: "Sala" };
+const TARGET_LABEL: Record<string, string> = { COMMUNITY: "Comunidade", USER: "Jogador", ROOM: "Sala", MATCH: "Partida" };
 
 export default function AdminAuditPage() {
   const [page, setPage] = useState(1);

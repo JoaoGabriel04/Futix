@@ -15,7 +15,7 @@ export const MAX_COORDINATORS = 10;
 
 export async function findCommunityOrThrow(slug: string): Promise<Community> {
   const community = await prisma.community.findUnique({ where: { slug } });
-  if (!community) throw makeError("Comunidade não encontrada.", 404, "COMMUNITY_NOT_FOUND");
+  if (!community || community.removedByAdminAt) throw makeError("Comunidade não encontrada.", 404, "COMMUNITY_NOT_FOUND");
   return community;
 }
 

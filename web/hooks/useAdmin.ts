@@ -71,33 +71,33 @@ export type AdminUserDetail = Omit<AdminUserRow, "rooms" | "communities"> & {
 
 export type AdminRoomRow = {
   id: string; title: string; location: string; startsAt: string; status: string; ownerName: string;
-  communityName: string | null; communitySlug: string | null; confirmed: number; slots: number; matches: number;
+  communityName: string | null; communitySlug: string | null; confirmed: number; slots: number; matches: number; removed: boolean; communityRemoved: boolean;
 };
 
 export type AdminRoomDetail = {
   id: string; title: string; location: string; startsAt: string; status: string; lineSlots: number; goalkeeperSlots: number;
-  teamSize: number; requireApproval: boolean; communityEntry: string | null; createdAt: string;
+  teamSize: number; requireApproval: boolean; communityEntry: string | null; createdAt: string; removed: boolean;
   owner: { id: string; name: string };
   community: { id: string; name: string; slug: string; verified: boolean } | null;
   members: { userId: string; name: string; role: string; playRole: string; status: string }[];
-  matches: { id: string; number: number; scoreA: number; scoreB: number; status: string; elapsedSeconds: number; endReason: string | null }[];
+  matches: { id: string; number: number; scoreA: number; scoreB: number; status: string; elapsedSeconds: number; endReason: string | null; removed: boolean }[];
 };
 
 export type AdminMatchRow = {
   id: string; roomId: string; roomTitle: string; communityName: string | null; number: number; scoreA: number; scoreB: number;
-  status: string; startedAt: string; elapsedSeconds: number; endReason: string | null;
+  status: string; startedAt: string; elapsedSeconds: number; endReason: string | null; removed: boolean; roomRemoved: boolean; communityRemoved: boolean;
 };
 
 export type AdminCommunity = {
   id: string; name: string; slug: string; visibility: "PUBLIC" | "PRIVATE"; verified: boolean; archived: boolean;
-  createdAt: string; memberCount: number; roomCount: number; presidentName: string | null;
+  createdAt: string; memberCount: number; roomCount: number; presidentName: string | null; removed: boolean;
 };
 
 export type AdminCommunityDetail = {
   id: string; name: string; slug: string; description: string | null; visibility: "PUBLIC" | "PRIVATE"; verified: boolean;
-  verifiedAt: string | null; archived: boolean; createdAt: string;
+  verifiedAt: string | null; archived: boolean; createdAt: string; removed: boolean;
   members: { userId: string; name: string; role: string; status: string }[];
-  rooms: { id: string; title: string; startsAt: string; status: string }[];
+  rooms: { id: string; title: string; startsAt: string; status: string; removed: boolean }[];
 };
 
 export type AuditEntry = {

@@ -8,6 +8,7 @@ import { BadgeCheck } from "lucide-react";
 import { Button } from "../../../../components/ui/Button";
 import { AdminConfirm } from "../../../../components/admin/AdminConfirm";
 import { DataTable, type Column } from "../../../../components/admin/DataTable";
+import { RemoveRestoreButton } from "../../../../components/admin/RemoveRestoreButton";
 import { SidePanel } from "../../../../components/admin/SidePanel";
 import { Field, PageHeader, Pill, ROLE_LABEL, ROOM_STATUS_LABEL, SearchInput, Section, SelectFilter, fmtDate, fmtDateTime, statusTone } from "../../../../components/admin/adminUi";
 import { useAdminList, type AdminCommunity, type AdminCommunityDetail } from "../../../../hooks/useAdmin";
@@ -58,10 +59,15 @@ function CommunityPanel({ id, onClose, onChanged }: { id: string; onClose: () =>
         open
         onClose={onClose}
         title={data?.name ?? "Comunidade"}
-        footer={data && !data.archived ? (
-          <Button variant={data.verified ? "Secondary" : "Primary"} size="Small" onClick={() => setAsking(true)}>
-            {data.verified ? "Tirar selo de verificação" : "Verificar comunidade"}
-          </Button>
+        footer={data ? (
+          <div className="flex flex-wrap justify-between gap-[var(--space-sm)]">
+            <RemoveRestoreButton kind="communities" id={data.id} name={data.name} removed={data.removed} onDone={() => { void mutate(); onChanged(); }} />
+            {!data.archived && !data.removed && (
+              <Button variant={data.verified ? "Secondary" : "Primary"} size="Small" onClick={() => setAsking(true)}>
+                {data.verified ? "Tirar selo de verificação" : "Verificar comunidade"}
+              </Button>
+            )}
+          </div>
         ) : undefined}
       >
         {error && <p role="alert" className="text-body-regular text-status-danger">Não foi possível carregar.</p>}
@@ -74,7 +80,7 @@ function CommunityPanel({ id, onClose, onChanged }: { id: string; onClose: () =>
               <Field label="Selo">{data.verified ? <Pill tone="good">Verificada {data.verifiedAt ? `em ${fmtDate(data.verifiedAt)}` : ""}</Pill> : "Não verificada"}</Field>
               <Field label="Criada em">{fmtDate(data.createdAt)}</Field>
               <Field label="Presidente">{president ?? "—"}</Field>
-              {data.archived && <Field label="Situação"><Pill tone="bad">Arquivada</Pill></Field>}
+              {(data.removed || data.archived) && <Field label="Situação"><Pill tone="bad">{data.removed ? "Excluída" : "Arquivada"}</Pill></Field>}
             </div>
             {data.description && <Field label="Descrição">{data.description}</Field>}
             <Section title={`MEMBROS (${data.members.length})`}>
@@ -89,7 +95,7 @@ function CommunityPanel({ id, onClose, onChanged }: { id: string; onClose: () =>
               {data.rooms.length === 0 ? <p className="text-body-regular text-text-secondary">Nenhuma sala.</p> : data.rooms.map((r) => (
                 <div key={r.id} className="flex items-center justify-between gap-[var(--space-md)] text-body-regular">
                   <span className="min-w-0 truncate text-text-primary">{r.title} <span className="text-text-muted">· {fmtDateTime(r.startsAt)}</span></span>
-                  <Pill tone={statusTone(r.status)}>{ROOM_STATUS_LABEL[r.status] ?? r.status}</Pill>
+                  {r.removed ? <Pill tone="bad">Excluída</Pill> : <Pill tone={statusTone(r.status)}>{ROOM_STATUS_LABEL[r.status] ?? r.status}</Pill>}
                 </div>
               ))}
             </Section>
@@ -128,13 +134,13 @@ function Communities() {
     { key: "pres", header: "Presidente", render: (c) => c.presidentName ?? "—" },
     { key: "mem", header: "Membros", className: "text-right tabular-nums", render: (c) => c.memberCount },
     { key: "rooms", header: "Salas", className: "text-right tabular-nums", render: (c) => c.roomCount },
-    { key: "status", header: "Situação", render: (c) => (c.archived ? <Pill tone="bad">Arquivada</Pill> : c.verified ? <Pill tone="good">Verificada</Pill> : <span className="text-text-muted">—</span>) },
+    { key: "status", header: "Situação", render: (c) => (c.removed ? <Pill tone="bad">Excluída</Pill> : c.archived ? <Pill tone="bad">Arquivada</Pill> : c.verified ? <Pill tone="good">Verificada</Pill> : <span className="text-text-muted">—</span>) },
     { key: "since", header: "Criada em", render: (c) => fmtDate(c.createdAt) },
   ];
 
   return (
     <>
-      <PageHeader title="Comunidades" subtitle="Clique em uma comunidade para ver os detalhes e verificá-la.">
+      <PageHeader title="Comunidades" subtitle="Clique em uma comunidade para ver os detalhes, verificá-la ou excluí-la.">
         <SelectFilter label="Selo" value={verified} onChange={(v) => { setVerified(v); setPage(1); }} options={VERIFIED_OPTIONS} />
         <SelectFilter label="Tipo" value={visibility} onChange={(v) => { setVisibility(v); setPage(1); }} options={VISIBILITY_OPTIONS} />
         <SearchInput value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder="Buscar por nome ou endereço" />

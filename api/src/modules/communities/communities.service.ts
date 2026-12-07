@@ -40,7 +40,7 @@ export async function createCommunity(userId: string, input: CreateCommunityInpu
       return await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
         const owned = await tx.communityMember.count({
-          where: { userId, role: "PRESIDENT", status: "ACTIVE", community: { archivedAt: null } },
+          where: { userId, role: "PRESIDENT", status: "ACTIVE", community: { archivedAt: null, removedByAdminAt: null } },
         });
         if (owned >= MAX_COMMUNITIES_AS_PRESIDENT) {
           throw makeError(`Você já preside ${MAX_COMMUNITIES_AS_PRESIDENT} comunidades, que é o limite.`, 400, "COMMUNITY_LIMIT");
@@ -84,7 +84,7 @@ export async function getCommunity(slug: string, userId: string): Promise<Commun
 
   const [rooms, members] = await Promise.all([
     prisma.room.findMany({
-      where: { communityId: community.id, status: { in: ["OPEN", "LOCKED", "DRAWN", "LIVE"] } },
+      where: { communityId: community.id, status: { in: ["OPEN", "LOCKED", "DRAWN", "LIVE"] }, removedByAdminAt: null },
       orderBy: { startsAt: "asc" },
       take: 20,
       select: { id: true, title: true, location: true, startsAt: true, status: true, communityEntry: true },
@@ -109,7 +109,7 @@ export async function getCommunity(slug: string, userId: string): Promise<Commun
 
 export async function listMyCommunities(userId: string) {
   const rows = await prisma.communityMember.findMany({
-    where: { userId, status: { in: ["ACTIVE", "PENDING"] }, community: { archivedAt: null } },
+    where: { userId, status: { in: ["ACTIVE", "PENDING"] }, community: { archivedAt: null, removedByAdminAt: null } },
     include: { community: true },
     orderBy: { requestedAt: "desc" },
   });
