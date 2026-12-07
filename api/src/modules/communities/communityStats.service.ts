@@ -26,7 +26,7 @@ export async function getCommunityStats(slug: string, userId: string): Promise<C
 
   const rooms = await prisma.room.findMany({
     where: { communityId: community.id, status: "FINISHED" },
-    select: { id: true, title: true, startsAt: true },
+    select: { id: true, title: true, startsAt: true, deletedAt: true },
     orderBy: { startsAt: "desc" },
   });
   const roomIds = rooms.map((r) => r.id);
@@ -82,7 +82,8 @@ export async function getCommunityStats(slug: string, userId: string): Promise<C
       const u = byId.get(p.userId);
       return { ...p, name: u?.name ?? "Jogador", nickname: u?.nickname ?? null, avatarUrl: u?.avatarUrl ?? null };
     }),
-    recentRooms: rooms.slice(0, RECENT_ROOMS).map((r) => ({
+    // deleted rooms still count in the numbers above, but are not listed (they cannot be opened)
+    recentRooms: rooms.filter((r) => !r.deletedAt).slice(0, RECENT_ROOMS).map((r) => ({
       id: r.id,
       title: r.title,
       startsAt: r.startsAt,

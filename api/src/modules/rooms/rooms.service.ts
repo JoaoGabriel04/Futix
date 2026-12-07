@@ -129,6 +129,7 @@ export async function createRoom(userId: string, data: CreateRoomInput): Promise
 export async function listRooms(userId: string): Promise<RoomWithCounts[]> {
   const rooms = await prisma.room.findMany({
     where: {
+      deletedAt: null,
       OR: [
         { ownerId: userId },
         {
@@ -494,13 +495,14 @@ export async function deleteRoom(userId: string, roomId: string): Promise<void> 
   const member = await prisma.roomMember.findFirst({ where: { roomId, userId, role: "ORGANIZER" } });
   if (!member) throw makeError("Apenas o organizador pode excluir a sala.", 403, "NOT_ORGANIZER");
 
-  const room = await prisma.room.findUnique({ where: { id: roomId }, select: { status: true } });
-  if (!room) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
+  const room = await prisma.room.findUnique({ where: { id: roomId }, select: { status: true, deletedAt: true } });
+  if (!room || room.deletedAt) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
   if (room.status !== "FINISHED") {
     throw makeError("A sala só pode ser excluída após ser concluída.", 400, "ROOM_NOT_FINISHED");
   }
 
-  await prisma.room.delete({ where: { id: roomId } });
+  // Hidden, not erased: matches and goals are what the community statistics are made of.
+  await prisma.room.update({ where: { id: roomId }, data: { deletedAt: new Date() } });
 }
 
 export async function countVacancies(

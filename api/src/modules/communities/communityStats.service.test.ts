@@ -44,6 +44,13 @@ describe("getCommunityStats", () => {
     expect(v.recentRooms[0]).toMatchObject({ id: "r1", matches: 1, goals: 1 });
   });
 
+  it("a deleted room still counts in the numbers but is not listed", async () => {
+    prismaMock.room.findMany.mockResolvedValue([{ id: "r1", title: "Terça", startsAt: new Date("2026-12-01"), deletedAt: new Date() }]);
+    const v = await getCommunityStats("fut", "anyone");
+    expect(v.totals).toMatchObject({ matches: 1, goals: 1 });
+    expect(v.recentRooms).toEqual([]);
+  });
+
   it("a community with no finished room returns zeros and never queries matches", async () => {
     prismaMock.room.findMany.mockResolvedValue([]);
     const v = await getCommunityStats("fut", "anyone");

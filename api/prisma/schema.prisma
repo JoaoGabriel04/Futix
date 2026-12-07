@@ -161,6 +161,8 @@ model Room {
   rotationSwapCount Int            @default(2)
   startedAt       DateTime?
   finishedAt      DateTime?
+  // Set by "Excluir sala": the room is hidden, but its matches keep feeding the statistics.
+  deletedAt       DateTime?
   communityId     String?
   community       Community?       @relation(fields: [communityId], references: [id])
   communityEntry  CommunityEntry?

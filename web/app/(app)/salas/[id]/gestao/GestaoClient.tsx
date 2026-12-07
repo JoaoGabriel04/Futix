@@ -434,7 +434,7 @@ export function GestaoClient({ id }: GestaoClientProps) {
   }
 
   function handleDeleteRoom() {
-    toast.warning("Excluir a sala permanentemente? Todos os dados serão perdidos.", {
+    toast.warning("Excluir a sala? Ela sai das suas listas; as estatísticas dos jogos continuam valendo.", {
       action: { label: "Excluir sala", onClick: () => { void executeDeleteRoom(); } },
       cancel: { label: "Cancelar", onClick: () => {} },
       duration: 10000,

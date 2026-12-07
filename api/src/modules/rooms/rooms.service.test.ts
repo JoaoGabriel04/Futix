@@ -49,6 +49,7 @@ import {
   lockRoom,
   unlockRoom,
   cancelRoom,
+  deleteRoom,
   finishRoom,
   getRoomSummary,
 } from "./rooms.service.js";
@@ -865,5 +866,29 @@ describe("room format validation", () => {
     await expect(updateRoom("user-1", "room-1", {}, { maxStarsPerTeam: 9 })).rejects.toMatchObject({
       code: "INVALID_MAX_STARS",
     });
+  });
+});
+
+describe("deleteRoom — hides the room, keeps its history", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ id: "m1" });
+  });
+
+  it("only marks a finished room as deleted: matches feed the community statistics", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ status: "FINISHED", deletedAt: null });
+    await deleteRoom("user-1", "room-1");
+    expect(prismaMock.room.delete).not.toHaveBeenCalled();
+    expect(prismaMock.room.update).toHaveBeenCalledWith({ where: { id: "room-1" }, data: { deletedAt: expect.any(Date) } });
+  });
+
+  it("refuses a room that is not finished", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ status: "LIVE", deletedAt: null });
+    await expect(deleteRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_NOT_FINISHED" });
+  });
+
+  it("answers not found for an already deleted room", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ status: "FINISHED", deletedAt: new Date() });
+    await expect(deleteRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_NOT_FOUND" });
   });
 });

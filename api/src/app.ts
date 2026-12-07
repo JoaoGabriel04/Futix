@@ -5,6 +5,7 @@ import helmet from "helmet";
 import passport from "passport";
 import { env } from "./env.js";
 import { errorHandler, notFoundHandler } from "./middlewares/error.js";
+import { hideDeletedRoom } from "./middlewares/deletedRoom.js";
 import { allowedWebOrigins, rejectForeignOrigin } from "./middlewares/sameOrigin.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
@@ -43,6 +44,7 @@ export function createApp(): Express {
 
   app.use(authRouter);
   app.use(usersRouter);
+  app.use("/rooms/:id", hideDeletedRoom);
   app.use(roomsRouter);
   app.use(communitiesRouter);
   app.use(adminRouter);
