@@ -21,6 +21,7 @@ import { ErrorState } from "../../../../../components/ui/ErrorState";
 import { Avatar } from "../../../../../components/ui/Avatar";
 import { Badge } from "../../../../../components/ui/Badge";
 import { Button } from "../../../../../components/ui/Button";
+import { RescheduleButton } from "../../../../../components/domain/RescheduleButton";
 import { BottomSheet } from "../../../../../components/ui/BottomSheet";
 import { SegmentedControl } from "../../../../../components/ui/SegmentedControl";
 import { StepperRow } from "../../../../../components/domain/StepperRow";
@@ -1008,6 +1009,8 @@ export function GestaoClient({ id }: GestaoClientProps) {
                   </Button>
                 )}
 
+                {room.status === "FINISHED" && isOrganizer && <RescheduleButton room={room} />}
+
                 {room.status === "FINISHED" && isOrganizer && (
                   <Button
                     variant="Danger"
@@ -1269,6 +1272,8 @@ export function GestaoClient({ id }: GestaoClientProps) {
               )}
 
               {/* Excluir sala — apenas após conclusão */}
+              {room.status === "FINISHED" && isOrganizer && <RescheduleButton room={room} />}
+
               {room.status === "FINISHED" && isOrganizer && (
                 <Button
                   variant="Danger"

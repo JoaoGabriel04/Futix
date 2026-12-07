@@ -13,6 +13,7 @@ import {
   cancelRoomHandler,
   finishRoomHandler,
   deleteRoomHandler,
+  rescheduleRoomHandler,
   getRoomSessionHandler,
   getRoomSummaryHandler,
 } from "./rooms.controller.js";
@@ -28,6 +29,7 @@ router.post("/rooms/:id/unlock", requireAuth, requireOrganizerRole, unlockRoomHa
 router.post("/rooms/:id/cancel", requireAuth, cancelRoomHandler);
 router.post("/rooms/:id/finish", requireAuth, requireOrganizerRole, finishRoomHandler);
 router.delete("/rooms/:id", requireAuth, deleteRoomHandler);
+router.post("/rooms/:id/reschedule", requireAuth, blockAdminAccount, requireSameOrigin, rescheduleRoomHandler);
 router.get("/rooms/:id/session", requireAuth, getRoomSessionHandler);
 router.get("/rooms/:id/summary", requireAuth, getRoomSummaryHandler);
 

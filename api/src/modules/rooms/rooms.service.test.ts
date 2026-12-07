@@ -50,6 +50,7 @@ import {
   unlockRoom,
   cancelRoom,
   deleteRoom,
+  rescheduleRoom,
   finishRoom,
   getRoomSummary,
 } from "./rooms.service.js";
@@ -890,5 +891,51 @@ describe("deleteRoom — hides the room, keeps its history", () => {
   it("answers not found for an already deleted room", async () => {
     prismaMock.room.findUnique.mockResolvedValue({ status: "FINISHED", deletedAt: new Date() });
     await expect(deleteRoom("user-1", "room-1")).rejects.toMatchObject({ code: "ROOM_NOT_FOUND" });
+  });
+});
+
+describe("rescheduleRoom — same room on a new date, empty", () => {
+  const tomorrow = new Date(Date.now() + 86400000).toISOString();
+  const old = {
+    status: "FINISHED", title: "Fut de Terça", location: "Quadra 1", lineSlots: 16, teamSize: 4, goalkeeperSlots: 2,
+    requireApproval: false, communityId: null, communityEntry: null, matchMinutes: 12, winnerRule: "ALWAYS",
+    maxStarsPerTeam: 2, autoPromote: false, rotationMode: "MANUAL", rotationSwapCount: 1,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.roomMember.findFirst.mockResolvedValue({ playRole: "GOALKEEPER" });
+    prismaMock.room.findUnique.mockResolvedValue(old);
+    prismaMock.room.create.mockResolvedValue({ id: "new-room" });
+  });
+
+  it("creates a new room with the same format and rules, and only the organizer in it", async () => {
+    await expect(rescheduleRoom("user-1", "room-1", { startsAt: tomorrow })).resolves.toMatchObject({ id: "new-room" });
+    const { data } = prismaMock.room.create.mock.calls[0]![0] as { data: Record<string, unknown> };
+    const { status: _status, communityId: _c, communityEntry: _e, ...copied } = old;
+    expect(data).toMatchObject({ ...copied, ownerId: "user-1", startsAt: new Date(tomorrow) });
+    expect(data["members"]).toEqual({ create: { userId: "user-1", role: "ORGANIZER", status: "CONFIRMED", playRole: "GOALKEEPER" } });
+    expect(prismaMock.room.update).not.toHaveBeenCalled(); // the old room stays in the history
+  });
+
+  it("accepts a new name and place", async () => {
+    await rescheduleRoom("user-1", "room-1", { startsAt: tomorrow, title: "Fut de Quinta", location: "Quadra 2" });
+    const { data } = prismaMock.room.create.mock.calls[0]![0] as { data: Record<string, unknown> };
+    expect(data).toMatchObject({ title: "Fut de Quinta", location: "Quadra 2" });
+  });
+
+  it("refuses a room that is not finished", async () => {
+    prismaMock.room.findUnique.mockResolvedValue({ ...old, status: "LIVE" });
+    await expect(rescheduleRoom("user-1", "room-1", { startsAt: tomorrow })).rejects.toMatchObject({ code: "ROOM_NOT_FINISHED" });
+  });
+
+  it("refuses anyone but the organizer", async () => {
+    prismaMock.roomMember.findFirst.mockResolvedValue(null);
+    await expect(rescheduleRoom("user-2", "room-1", { startsAt: tomorrow })).rejects.toMatchObject({ code: "NOT_ORGANIZER" });
+  });
+
+  it("refuses a date in the past", async () => {
+    await expect(rescheduleRoom("user-1", "room-1", { startsAt: "2020-01-01T10:00:00.000Z" })).rejects.toBeTruthy();
+    expect(prismaMock.room.create).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { createRoomSchema, updateRoomSchema, updateRoomRulesSchema } from "@fut/shared";
+import { createRoomSchema, updateRoomSchema, updateRoomRulesSchema, rescheduleRoomSchema } from "@fut/shared";
 import {
   createRoom,
   listRooms,
@@ -10,6 +10,7 @@ import {
   cancelRoom,
   finishRoom,
   deleteRoom,
+  rescheduleRoom,
   getRoomSession,
   getRoomSummary,
 } from "./rooms.service.js";
@@ -254,6 +255,20 @@ export async function getRoomSummaryHandler(
   try {
     const summary = await getRoomSummary(req.userId, roomId);
     res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function rescheduleRoomHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const roomId = req.params["id"];
+  const parsed = rescheduleRoomSchema.safeParse(req.body);
+  if (!roomId || !parsed.success) {
+    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Dados inválidos." } });
+    return;
+  }
+  try {
+    res.status(201).json(await rescheduleRoom(req.userId, roomId, parsed.data));
   } catch (err) {
     next(err);
   }

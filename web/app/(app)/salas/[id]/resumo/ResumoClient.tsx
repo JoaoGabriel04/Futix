@@ -7,6 +7,7 @@ import { useRoom } from "../../../../../hooks/useRoom";
 import { useRoomSummary } from "../../../../../hooks/useRoomSummary";
 import { Avatar } from "../../../../../components/ui/Avatar";
 import { Button } from "../../../../../components/ui/Button";
+import { RescheduleButton } from "../../../../../components/domain/RescheduleButton";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -169,6 +170,9 @@ export function ResumoClient({ id }: { id: string }) {
 
       {/* bottom action bar — sticky, outside the scroll container */}
       <div className="bg-bg-sidebar border-t border-border-default pt-[12px] pb-[24px] px-[var(--space-lg)] flex flex-col gap-[var(--space-sm)] shrink-0">
+        {room.status === "FINISHED" && room.myMember?.role === "ORGANIZER" && (
+          <RescheduleButton room={room} variant="Secondary" />
+        )}
         <Button variant="Primary" size="Large" className="w-full" onClick={handleConcluir}>
           Concluir
         </Button>

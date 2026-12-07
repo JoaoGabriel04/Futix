@@ -34,3 +34,11 @@ export const updateRoomSchema = z.object({
 });
 
 export type UpdateRoomInput = z.infer<typeof updateRoomSchema>;
+
+// "Remarcar": a finished room played again on a new date. Everything else is copied from it.
+export const rescheduleRoomSchema = z.object({
+  startsAt: z.string().datetime(),
+  title: z.string().trim().min(1).max(100).optional(),
+  location: z.string().trim().min(1).max(200).optional(),
+});
+export type RescheduleRoomInput = z.infer<typeof rescheduleRoomSchema>;

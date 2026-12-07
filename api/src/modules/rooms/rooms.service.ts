@@ -1,6 +1,6 @@
 import type { Room, RoomMember } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
-import type { CreateRoomInput, UpdateRoomInput, UpdateRoomRulesInput, Summary } from "@fut/shared";
+import type { CreateRoomInput, RescheduleRoomInput, UpdateRoomInput, UpdateRoomRulesInput, Summary } from "@fut/shared";
 import { WEIGHT_VALUE } from "@fut/shared";
 import { getIo } from "../../socket.js";
 import type { MatchForMember } from "../matches/matches.service.js";
@@ -73,7 +73,13 @@ function assertTeamFormat(lineSlots: number, teamSize: number): void {
 
 // ── service functions ──────────────────────────────────────────────────────────
 
-export async function createRoom(userId: string, data: CreateRoomInput): Promise<Room> {
+/** Match rules a room can be born with (otherwise the database defaults apply). */
+type RoomRules = Pick<
+  Room,
+  "matchMinutes" | "winnerRule" | "maxStarsPerTeam" | "autoPromote" | "rotationMode" | "rotationSwapCount"
+>;
+
+export async function createRoom(userId: string, data: CreateRoomInput, rules?: RoomRules): Promise<Room> {
   assertFutureDate(data.startsAt);
   if (data.lineSlots < 2) throw makeError("Vagas de linha deve ser no mínimo 2.", 400, "INVALID_LINE_SLOTS");
   if (data.teamSize < 1) throw makeError("Jogadores por time deve ser no mínimo 1.", 400, "INVALID_TEAM_SIZE");
@@ -106,6 +112,7 @@ export async function createRoom(userId: string, data: CreateRoomInput): Promise
   return prisma.room.create({
     data: {
       ...(communityFields ?? {}),
+      ...(rules ?? {}),
       title: data.title,
       location: data.location,
       startsAt: new Date(data.startsAt),
@@ -503,6 +510,47 @@ export async function deleteRoom(userId: string, roomId: string): Promise<void> 
 
   // Hidden, not erased: matches and goals are what the community statistics are made of.
   await prisma.room.update({ where: { id: roomId }, data: { deletedAt: new Date() } });
+}
+
+/**
+ * "Remarcar": creates a NEW room from a finished one (same format, rules and community), with only the
+ * organizer in it. The finished room is left untouched, so its matches and statistics stay where they are.
+ */
+export async function rescheduleRoom(userId: string, roomId: string, data: RescheduleRoomInput): Promise<Room> {
+  const organizer = await prisma.roomMember.findFirst({
+    where: { roomId, userId, role: "ORGANIZER" },
+    select: { playRole: true },
+  });
+  if (!organizer) throw makeError("Apenas o organizador pode remarcar a sala.", 403, "NOT_ORGANIZER");
+
+  const old = await prisma.room.findUnique({ where: { id: roomId } });
+  if (!old) throw makeError("Sala não encontrada.", 404, "ROOM_NOT_FOUND");
+  if (old.status !== "FINISHED") {
+    throw makeError("Só é possível remarcar uma sala encerrada.", 400, "ROOM_NOT_FINISHED");
+  }
+
+  return createRoom(
+    userId,
+    {
+      title: data.title ?? old.title,
+      location: data.location ?? old.location,
+      startsAt: data.startsAt,
+      lineSlots: old.lineSlots,
+      teamSize: old.teamSize,
+      goalkeeperSlots: old.goalkeeperSlots,
+      requireApproval: old.requireApproval,
+      playRole: organizer.playRole,
+      ...(old.communityId ? { communityId: old.communityId, communityEntry: old.communityEntry ?? "APPROVAL" } : {}),
+    },
+    {
+      matchMinutes: old.matchMinutes,
+      winnerRule: old.winnerRule,
+      maxStarsPerTeam: old.maxStarsPerTeam,
+      autoPromote: old.autoPromote,
+      rotationMode: old.rotationMode,
+      rotationSwapCount: old.rotationSwapCount,
+    },
+  );
 }
 
 export async function countVacancies(
